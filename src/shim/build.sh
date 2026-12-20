@@ -6,9 +6,23 @@
 # stubs -- linking reads only SONAME and version nodes, so both give the same
 # .so. dlsym is guaranteed available either way.
 set -e
-CC=/opt/homebrew/opt/llvm/bin/clang
-LLD=/opt/homebrew/opt/lld/bin/ld.lld
-READELF=/opt/homebrew/opt/llvm/bin/llvm-readelf
+if [ -z "${CC:-}" ]; then
+  if [ -x /opt/homebrew/opt/llvm/bin/clang ]; then CC=/opt/homebrew/opt/llvm/bin/clang
+  elif [ -x /usr/local/opt/llvm/bin/clang ]; then CC=/usr/local/opt/llvm/bin/clang
+  else CC=clang; fi
+fi
+if [ -z "${LLD:-}" ]; then
+  if [ -x /opt/homebrew/opt/lld/bin/ld.lld ]; then LLD=/opt/homebrew/opt/lld/bin/ld.lld
+  elif [ -x /usr/local/opt/lld/bin/ld.lld ]; then LLD=/usr/local/opt/lld/bin/ld.lld
+  elif [ -x /opt/homebrew/opt/llvm/bin/ld.lld ]; then LLD=/opt/homebrew/opt/llvm/bin/ld.lld
+  elif [ -x /usr/local/opt/llvm/bin/ld.lld ]; then LLD=/usr/local/opt/llvm/bin/ld.lld
+  else LLD=ld.lld; fi
+fi
+if [ -z "${READELF:-}" ]; then
+  if [ -x /opt/homebrew/opt/llvm/bin/llvm-readelf ]; then READELF=/opt/homebrew/opt/llvm/bin/llvm-readelf
+  elif [ -x /usr/local/opt/llvm/bin/llvm-readelf ]; then READELF=/usr/local/opt/llvm/bin/llvm-readelf
+  else READELF=llvm-readelf; fi
+fi
 # Resolve both paths to ABSOLUTE before cd: $0 is relative.
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
@@ -30,7 +44,7 @@ echo "linking against: $LIBC  $LIBDL"
 
 $CC --target=aarch64-linux-gnu -O2 -fPIC -fvisibility=default -nostdlib \
     -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-unused-but-set-variable \
-    --ld-path="$LLD" -shared -o "$BIN/mib3shim.so" instrument_cluster_shim.c mib3navtext.c "$LIBC" "$LIBDL"
+    --ld-path="$LLD" -shared -o "$BIN/mib3shim.so" mib3shim.c mib3navtext.c "$LIBC" "$LIBDL"
 echo "built $BIN/mib3shim.so ($(wc -c < "$BIN/mib3shim.so") bytes)"
 
 ABI_REPO="$REPO"; . "$REPO/tools/abi_check.sh"

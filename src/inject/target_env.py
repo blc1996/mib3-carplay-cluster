@@ -55,14 +55,17 @@ def stack_lo(pid):
     return None
 
 def main():
-    if len(sys.argv) != 3:
-        print "usage: target_env.py <pid> NAME=VALUE"
+    if len(sys.argv) < 3:
+        print "usage: target_env.py <pid> NAME=VALUE [NAME=VALUE ...]"
         return 2
-    pid = int(sys.argv[1]); kv = sys.argv[2]
-    if "=" not in kv:
-        print "[!] needs NAME=VALUE"
-        return 1
-    name, _, value = kv.partition("=")
+    pid = int(sys.argv[1])
+    pairs = []
+    for kv in sys.argv[2:]:
+        if "=" not in kv:
+            print "[!] needs NAME=VALUE (got %r)" % kv
+            return 1
+        name, _, value = kv.partition("=")
+        pairs.append((name, value))
 
     import ctypes, signal
     class TO(Exception):
@@ -149,21 +152,25 @@ def main():
                 signal.alarm(0)
             return 0
 
-        need = len(name) + len(value) + 2
-        scratch = (lo + 0x400) if (lo and lo + 0x400 + need < orig[31] - 0x2000) else (orig[31] - 0x8000)
-        wr(scratch, name + "\0")
-        wr(scratch + len(name) + 1, value + "\0")
-        print "[i] wrote %r / %r at 0x%x" % (name, value, scratch)
+        failures = 0
+        for name, value in pairs:
+            need = len(name) + len(value) + 2
+            scratch = (lo + 0x400) if (lo and lo + 0x400 + need < orig[31] - 0x2000) else (orig[31] - 0x8000)
+            wr(scratch, name + "\0")
+            wr(scratch + len(name) + 1, value + "\0")
+            print "[i] wrote %r / %r at 0x%x" % (name, value, scratch)
 
-        rc = call(setenv, scratch, scratch + len(name) + 1, 1)
-        print "[+] setenv returned 0x%x (0 = ok)" % rc
+            rc = call(setenv, scratch, scratch + len(name) + 1, 1)
+            print "[+] setenv returned 0x%x (0 = ok)" % rc
+            if rc != 0:
+                failures += 1
 
-        # read-back: getenv(name) in the target, then read the string it points at
-        p = call(getenv, scratch)
-        print "[i] getenv(%s) -> 0x%x" % (name, p)
-        if p:
-            s = rd(p, 256).split("\0")[0]
-            print "[i] readback: %s=%s" % (name, s)
+            # read-back: getenv(name) in the target, then read the string it points at
+            p = call(getenv, scratch)
+            print "[i] getenv(%s) -> 0x%x" % (name, p)
+            if p:
+                s = rd(p, 256).split("\0")[0]
+                print "[i] readback: %s=%s" % (name, s)
     finally:
         if orig:
             try:
@@ -176,6 +183,6 @@ def main():
             except OSError:
                 pass
         print "[+] detached"
-    return 0
+    return 0 if failures == 0 else 1
 
 sys.exit(main())

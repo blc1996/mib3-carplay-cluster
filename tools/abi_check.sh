@@ -11,8 +11,11 @@
 set -u
 ABI_REPO="${ABI_REPO:-$PWD}"
 ABI_STUBS="${ABI_STUBS:-$ABI_REPO/tests/build/linkstubs}"
-READELF="${READELF:-/opt/homebrew/opt/llvm/bin/llvm-readelf}"
-command -v "$READELF" >/dev/null 2>&1 || READELF=readelf
+if [ -z "${READELF:-}" ]; then
+  if [ -x /opt/homebrew/opt/llvm/bin/llvm-readelf ]; then READELF=/opt/homebrew/opt/llvm/bin/llvm-readelf
+  elif [ -x /usr/local/opt/llvm/bin/llvm-readelf ]; then READELF=/usr/local/opt/llvm/bin/llvm-readelf
+  else READELF=readelf; fi
+fi
 MAX_GLIBC="${MAX_GLIBC:-2.23}"
 
 abi_die() { echo "abi_check: FAIL: $*" >&2; exit 1; }

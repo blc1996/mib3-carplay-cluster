@@ -12,8 +12,18 @@
 #
 # NEEDS: brew llvm (clang) + brew lld.
 set -e
-CC=/opt/homebrew/opt/llvm/bin/clang
-LLD=/opt/homebrew/opt/lld/bin/ld.lld
+if [ -z "${CC:-}" ]; then
+  if [ -x /opt/homebrew/opt/llvm/bin/clang ]; then CC=/opt/homebrew/opt/llvm/bin/clang
+  elif [ -x /usr/local/opt/llvm/bin/clang ]; then CC=/usr/local/opt/llvm/bin/clang
+  else CC=clang; fi
+fi
+if [ -z "${LLD:-}" ]; then
+  if [ -x /opt/homebrew/opt/lld/bin/ld.lld ]; then LLD=/opt/homebrew/opt/lld/bin/ld.lld
+  elif [ -x /usr/local/opt/lld/bin/ld.lld ]; then LLD=/usr/local/opt/lld/bin/ld.lld
+  elif [ -x /opt/homebrew/opt/llvm/bin/ld.lld ]; then LLD=/opt/homebrew/opt/llvm/bin/ld.lld
+  elif [ -x /usr/local/opt/llvm/bin/ld.lld ]; then LLD=/usr/local/opt/llvm/bin/ld.lld
+  else LLD=ld.lld; fi
+fi
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/.." && pwd)"
 BIN="$REPO/bin"

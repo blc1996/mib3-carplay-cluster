@@ -18,7 +18,7 @@
  * ==========================================================================*/
 
 #include "../mib3_shared.h"
-#include "instrument_cluster_shim.h"
+#include "mib3shim.h"
 
 /* ---------------------------------------------------------------------------
  * SECTION 1 - THE THREE ENTRY POINTS
@@ -63,6 +63,69 @@ static void *lookup_symbol(const char *symbolName)
 
 static int symbols_have_been_resolved = 0;
 
+static void discover_session_security_offsets(void)
+{
+#ifdef __aarch64__
+    /* AirPlayReceiverSessionSetHomeKitSecurityContext loads and stores the
+     * session's pairVerifySession pointer at the same offset on the same base
+     * register (e.g. ldr x21, [x22, #0x478] / str x20, [x22, #0x478]). */
+    if (the_real_set_homekit_security_context) {
+        const word32 *code = (const word32 *)the_real_set_homekit_security_context;
+        int i, j;
+        for (i = 0; i < 32; i++) {
+            word32 insn = code[i];
+            if (insn == 0xd65f03c0u) break; /* ret */
+            if ((insn & 0xffc00000u) != 0xf9400000u) continue; /* ldr Xt, [Xn, #pimm] */
+            {
+                word32 rn = (insn >> 5) & 0x1fu;
+                unsigned long imm = (unsigned long)((insn >> 10) & 0xfffu) << 3;
+                if (rn == 29u || rn == 31u || imm < 0x100ul || imm >= 0x2000ul) continue;
+                for (j = i + 1; j < 32; j++) {
+                    word32 next = code[j];
+                    if (next == 0xd65f03c0u) break;
+                    if ((next & 0xffc00000u) == 0xf9000000u &&
+                        ((next >> 5) & 0x1fu) == rn &&
+                        ((unsigned long)((next >> 10) & 0xfffu) << 3) == imm) {
+                        session_pair_verify_offset = imm;
+                        i = 32;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /* AirPlayReceiverSessionSetSecurityInfo copies the 16-byte AES key and
+     * 16-byte IV into adjacent session fields via two ADD Xd, Xn, #imm12
+     * instructions separated by 0x10 (e.g. #0x268 and #0x278). */
+    if (the_real_set_security_info) {
+        const word32 *code = (const word32 *)the_real_set_security_info;
+        int i, j;
+        for (i = 0; i < 64; i++) {
+            word32 insn = code[i];
+            if (insn == 0xd65f03c0u) break;
+            if ((insn & 0xffc00000u) != 0x91000000u) continue; /* add Xd, Xn, #imm12 */
+            {
+                word32 rn = (insn >> 5) & 0x1fu;
+                unsigned long imm = (unsigned long)((insn >> 10) & 0xfffu);
+                if (rn == 29u || rn == 31u || imm < 0x100ul || imm >= 0x2000ul) continue;
+                for (j = i + 1; j < i + 6 && j < 64; j++) {
+                    word32 next = code[j];
+                    if (next == 0xd65f03c0u) break;
+                    if ((next & 0xffc00000u) == 0x91000000u &&
+                        ((next >> 5) & 0x1fu) == rn &&
+                        (unsigned long)((next >> 10) & 0xfffu) == imm + 0x10ul) {
+                        session_aes_key_offset = imm;
+                        i = 64;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+#endif
+}
+
 static void resolve_all_symbols(void)
 {
     if (symbols_have_been_resolved) return;
@@ -95,6 +158,8 @@ static void resolve_all_symbols(void)
 
     derive_stream_key_for_screen = (deriveStreamKeyFunction)
         lookup_symbol("AirPlay_DeriveAESKeySHA512ForScreen");
+    derive_pairing_session_key   = (pairingDeriveKeyFunction)
+        lookup_symbol("PairingSessionDeriveKey");
     chaCha_initialise        = (cipherInitFunction)lookup_symbol("chacha20_poly1305_init_64x64");
     chaCha_authenticate_header = (cipherHeaderFunction)lookup_symbol("chacha20_poly1305_add_aad");
     chaCha_decrypt           = (cipherDecryptFunction)lookup_symbol("chacha20_poly1305_decrypt");
@@ -103,12 +168,13 @@ static void resolve_all_symbols(void)
     aes_counters_advance     = (aesUpdateFunction)lookup_symbol("AES_CTR_Update");
     send_command_to_phone    = (sendCommandFunction)lookup_symbol("AirPlayReceiverSessionSendCommand");
 
-    the_real_add_screen_display = lookup_symbol("AirPlayInfoArrayAddScreenDisplay");
-    the_real_session_setup      = lookup_symbol("AirPlayReceiverSessionSetup");
-    the_real_copy_server_info   = lookup_symbol("AirPlayCopyServerInfo");
+    the_real_add_screen_display           = lookup_symbol("AirPlayInfoArrayAddScreenDisplay");
+    the_real_session_setup                = lookup_symbol("AirPlayReceiverSessionSetup");
+    the_real_copy_server_info             = lookup_symbol("AirPlayCopyServerInfo");
+    the_real_set_homekit_security_context = lookup_symbol("AirPlayReceiverSessionSetHomeKitSecurityContext");
+    the_real_set_security_info            = lookup_symbol("AirPlayReceiverSessionSetSecurityInfo");
 
-    if (the_real_add_screen_display)
-        airplay_library_base = (char *)the_real_add_screen_display - AIRPLAY_ADD_DISPLAY_OFFSET;
+    discover_session_security_offsets();
 }
 
 /* ---------------------------------------------------------------------------
@@ -420,11 +486,10 @@ static signedWord dictionary_read_integer(coreFoundationDictionary dictionary,
 {
     int mustRelease = 0;
     coreFoundationString key = acquire_key(keyText, &mustRelease);
-    /* ONE lookup, not two. The head unit's getter takes the default and returns
-     * it when the key is absent; the older code looked the key up separately
-     * first and passed a hardcoded 0, so the caller's default never reached it. */
-    signedWord value = (dictionary && key)
-        ? dictionary_get_integer(dictionary, key, defaultValue)
+    /* Check key existence before CFDictionaryGetInt64: its 3rd arg is OSStatus *outErr,
+     * NOT a default value, so passing a nonzero default would dereference it as a pointer. */
+    signedWord value = (dictionary && key && dictionary_get(dictionary, key))
+        ? dictionary_get_integer(dictionary, key, 0)
         : defaultValue;
 
     release_borrowed_key(key, mustRelease);
@@ -471,9 +536,10 @@ static word64 monotonic_milliseconds(void)
 /* ---------------------------------------------------------------------------
  * SECTION 8 - THE ACTIVATION GATE
  *
- * The mod is enabled by a file on the customer's USB stick, checked at runtime
- * rather than at boot, because the stick mounts after the carplay service
- * starts. Unplug the stick and the next session behaves exactly like stock.
+ * Enabled by default so the mod runs without a USB stick plugged in. Plugging
+ * in any USB stick containing /PART1/mib3shim.disable acts as an instant
+ * kill-switch (returning 0 so the next session behaves exactly like stock).
+ * Explicit MIB3_SHIM_GATE=0 or 1 still overrides the marker check.
  * ------------------------------------------------------------------------- */
 
 static int marker_exists_in_directory(const char *directory)
@@ -483,7 +549,7 @@ static int marker_exists_in_directory(const char *directory)
     const char *prefix = (const char *)0;
 
     while (*directory && length < sizeof(path) - 32) path[length++] = *directory++;
-    for (prefix = "/PART1/mib3shim.enable"; *prefix && length < sizeof(path) - 1; )
+    for (prefix = "/PART1/mib3shim.disable"; *prefix && length < sizeof(path) - 1; )
         path[length++] = *prefix++;
     path[length] = '\0';
 
@@ -507,9 +573,9 @@ static int activation_gate_is_open(void)
         if (portNumber >= 10) candidate[length++] = (char)('0' + portNumber / 10);
         candidate[length++] = (char)('0' + portNumber % 10);
         candidate[length] = '\0';
-        if (marker_exists_in_directory(candidate)) return 1;
+        if (marker_exists_in_directory(candidate)) return 0;
     }
-    return 0;
+    return 1;
 }
 
 /* ---------------------------------------------------------------------------
@@ -866,9 +932,19 @@ static char cluster_scene_address[160];
 static int cluster_was_advertised = 0;
 
 
+/* AirPlayInfoArrayAddScreenDisplay takes CFMutableArrayRef *inArray, not CFArrayRef. */
+static coreFoundationArray unwrap_display_list(void *displayList)
+{
+    coreFoundationArray inner;
+
+    if (!displayList) return 0;
+    inner = *(coreFoundationArray *)displayList;
+    return inner;
+}
+
 static int display_list_already_has_cluster(void *displayList)
 {
-    coreFoundationArray list = (coreFoundationArray)displayList;
+    coreFoundationArray list = unwrap_display_list(displayList);
     long entryCount;
     long entryIndex;
     int wantedType = (int)read_number_setting("MIB3_SHIM_TYPE", 111);
@@ -885,19 +961,25 @@ static int display_list_already_has_cluster(void *displayList)
     return 0;
 }
 
-static void add_cluster_display_fields(void *displayList, int pixelWidth, int pixelHeight)
+static int add_cluster_display_fields(void *displayList, int pixelWidth, int pixelHeight)
 {
-    coreFoundationArray list = (coreFoundationArray)displayList;
+    coreFoundationArray list = unwrap_display_list(displayList);
     long entryCount;
     mutableCoreFoundationDictionary clusterEntry;
 
-    if (!list || !array_count || !array_value_at) return;
+    if (!list || !array_count || !array_value_at) {
+        log_message("advertisement", "no display array to annotate");
+        return 0;
+    }
     entryCount = array_count(list);
-    if (entryCount < 1) return;
+    if (entryCount < 1) {
+        log_message("advertisement", "empty display array");
+        return 0;
+    }
     clusterEntry = (mutableCoreFoundationDictionary)array_value_at(list, entryCount - 1);
     if (!object_is_dictionary(clusterEntry)) {
         log_message("advertisement", "no dictionary to annotate");
-        return;
+        return 0;
     }
 
     dictionary_put_integer(clusterEntry, "type",
@@ -928,7 +1010,7 @@ static void add_cluster_display_fields(void *displayList, int pixelWidth, int pi
         mutableCoreFoundationDictionary singleArea;
         mutableCoreFoundationDictionary safeArea;
 
-        if (!areas) return;
+        if (!areas) return 0;
         singleArea = create_dictionary ? create_dictionary(0, 0, dictionary_key_callbacks,
                                                            dictionary_value_callbacks) : 0;
         safeArea   = create_dictionary ? create_dictionary(0, 0, dictionary_key_callbacks,
@@ -956,6 +1038,7 @@ static void add_cluster_display_fields(void *displayList, int pixelWidth, int pi
             if (areas)      release_object(areas);
         }
     }
+    return 1;
 }
 
 int AirPlayInfoArrayAddScreenDisplay(void *displayList,
@@ -1054,8 +1137,8 @@ int AirPlayInfoArrayAddScreenDisplay(void *displayList,
 
     log_number("advertisement", "cluster result", (word64)(word32)clusterResult, 0);
     if (clusterResult == 0) {
-        add_cluster_display_fields(displayList, geometry.widthInPixels, geometry.heightInPixels);
-        cluster_was_advertised = 1;
+        if (add_cluster_display_fields(displayList, geometry.widthInPixels, geometry.heightInPixels))
+            cluster_was_advertised = 1;
     }
     if (release_object && clusterIdentifier) release_object(clusterIdentifier);
     return realResult;
@@ -2617,10 +2700,38 @@ static void *receiver_thread(void *argument)
  * therefore owns its own listener and thread.
  * ------------------------------------------------------------------------- */
 
+static int derive_chacha_stream_key(void *pairVerifySession,
+                                    signedWord connectionIdentifier,
+                                    unsigned char outKey[32])
+{
+    static const char info[] = "DataStream-Output-Encryption-Key";
+    char saltBytes[64];
+    textBuffer salt;
+    int result;
+    unsigned long i;
+
+    if (!pairVerifySession || !derive_pairing_session_key) return -1;
+
+    salt.characters = saltBytes;
+    salt.capacity   = sizeof(saltBytes);
+    salt.length     = 0;
+    text_buffer_append_string(&salt, "DataStream-Salt");
+    text_buffer_append_number(&salt, (word64)connectionIdentifier, 10, 0);
+
+    result = derive_pairing_session_key(pairVerifySession,
+                                        saltBytes, salt.length,
+                                        info, sizeof(info) - 1,
+                                        32, outKey);
+
+    for (i = 0; i < sizeof(saltBytes); i++) ((volatile char *)saltBytes)[i] = 0;
+    return result;
+}
+
 static int setup_cluster_stream(void *session, void *streamDictionary, void *response)
 {
     long connectionIdentifier;
     unsigned char streamKey[32];
+    void *pairVerifySession;
     int cipherKind = CIPHER_NONE;
     int port = 0;
     int listenerGeneration = 0;
@@ -2636,20 +2747,20 @@ static int setup_cluster_stream(void *session, void *streamDictionary, void *res
     connectionIdentifier = dictionary_read_integer((coreFoundationDictionary)streamDictionary,
                                                    "streamConnectionID", 0);
     log_number("setup", "stream connection identifier", (word64)connectionIdentifier, 0);
+    log_number("setup", "pairVerify offset", (word64)session_pair_verify_offset, 1);
+    log_number("setup", "aesKey offset", (word64)session_aes_key_offset, 1);
 
     memset(streamKey, 0, sizeof(streamKey));
-    if (*(void **)((char *)session + 0x478) == 0) {
+    pairVerifySession = *(void **)((char *)session + session_pair_verify_offset);
+    if (pairVerifySession == 0) {
         /* the session holds no pairing key object: derive an AES key and counter */
         if (derive_stream_key_for_screen) {
-            derive_stream_key_for_screen((char *)session + 0x268, 0x10,
+            derive_stream_key_for_screen((char *)session + session_aes_key_offset, 0x10,
                                          connectionIdentifier, streamKey, streamKey + 16);
             cipherKind = CIPHER_AES_COUNTER;
         }
     } else {
-        chachaKeyDeriveFunction deriveChaChaKey = airplay_library_base
-            ? (chachaKeyDeriveFunction)(airplay_library_base + CHACHA_KEY_DERIVE_OFFSET) : 0;
-        if (deriveChaChaKey && deriveChaChaKey((char *)session + 0x478,
-                                              connectionIdentifier, 0, 0, streamKey) == 0)
+        if (derive_chacha_stream_key(pairVerifySession, connectionIdentifier, streamKey) == 0)
             cipherKind = CIPHER_CHACHA;
     }
     log_number("setup", "cipher", (word64)(word32)cipherKind, 0);

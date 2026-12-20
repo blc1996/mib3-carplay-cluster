@@ -98,8 +98,8 @@ extern int closedir(void *directoryStream);
 #define ADDRESS_FAMILY_UNIX   1
 #define ADDRESS_FAMILY_INET6 10
 #define STRING_ENCODING_UTF8 0x08000100
-#define CHACHA_KEY_DERIVE_OFFSET   0x163d8
-#define AIRPLAY_ADD_DISPLAY_OFFSET 0x1f670
+#define DEFAULT_SESSION_PAIR_VERIFY_OFFSET 0x478
+#define DEFAULT_SESSION_AES_KEY_OFFSET     0x268
 #define KNOWN_KEY_COUNT ((int)(sizeof(knownKeys) / sizeof(knownKeys[0])))
 #define MILLIMETRES_PER_SCALE_UNIT 153
 #define WIDE_CLASS_WIDTH           660
@@ -199,7 +199,9 @@ typedef int  (*aesInitialiseFunction)(void *, const void *, const void *);
 
 typedef int  (*aesUpdateFunction)(void *, const void *, long, void *);
 
-typedef int  (*chachaKeyDeriveFunction)(void *, signedWord, int, int, void *);
+typedef int  (*pairingDeriveKeyFunction)(void *, const void *, unsigned long,
+                                         const void *, unsigned long,
+                                         unsigned long, void *);
 
 typedef int  (*sendCommandFunction)(void *, void *, void *, void *);
 
@@ -318,6 +320,7 @@ static void *dictionary_value_callbacks;
 static void *boolean_true_variable;
 static void *boolean_false_variable;
 static deriveStreamKeyFunction    derive_stream_key_for_screen;
+static pairingDeriveKeyFunction   derive_pairing_session_key;
 static cipherInitFunction         chaCha_initialise;
 static cipherHeaderFunction       chaCha_authenticate_header;
 static cipherDecryptFunction      chaCha_decrypt;
@@ -328,6 +331,9 @@ static sendCommandFunction        send_command_to_phone;
 static void *the_real_add_screen_display;
 static void *the_real_session_setup;
 static void *the_real_copy_server_info;
-static char *airplay_library_base;
+static void *the_real_set_homekit_security_context;
+static void *the_real_set_security_info;
+static unsigned long session_pair_verify_offset = DEFAULT_SESSION_PAIR_VERIFY_OFFSET;
+static unsigned long session_aes_key_offset     = DEFAULT_SESSION_AES_KEY_OFFSET;
 
 #endif /* INSTRUMENT_CLUSTER_SHIM_H */
