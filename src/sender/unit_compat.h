@@ -74,6 +74,7 @@ extern void   _exit(int) __attribute__((noreturn));
 #define SOCK_DGRAM               2
 #define SOL_SOCKET               1
 #define SO_REUSEADDR             2
+#define SO_PRIORITY              12
 #define SO_BINDTODEVICE          25
 #define SO_REUSEPORT             15
 #define IPPROTO_IPV6             41
@@ -158,6 +159,10 @@ typedef struct { int descriptor; short events; short returnedEvents; } PollDescr
  * IPV6_MULTICAST_IF alone, which is what the desk bench exercises. */
 #if defined(SO_BINDTODEVICE)
 #define UNIT_HAS_BINDTODEVICE 1
+#endif
+
+#if defined(SO_PRIORITY)
+#define UNIT_HAS_PRIORITY 1
 #endif
 
 #endif /* MIB3_UNIT_COMPAT_H */

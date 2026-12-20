@@ -29,8 +29,8 @@ set -u
 # ---- the pinned builds (field-verified on the car) -------------------------
 # The shim is the build with the cluster nav-text gate (the address and
 # arrival-time bands) and the tuned safe area; both are field-verified.
-SHIM_PIN=c789666fa9fccfcad45a5607e5785482
-SENDER_PIN=bd8c1f20615985bcd54b127ff498b194
+SHIM_PIN=f82c5347dac14e9d6b5c02c66c3694ea
+SENDER_PIN=1afba4cec3b1d72c12bc8409ac336873
 WHEEL_PIN=e689515fc20a701f0e84d62d9dcd6251
 
 KIT=/tmp/kit
@@ -125,24 +125,26 @@ knobs() {
   _cp=$(pidof carplay 2>/dev/null | awk '{print $1}')
   [ -n "${_cp:-}" ] || { warn "knobs: carplay is not running -- the daemon will set them at prepare"; return 0; }
   [ -f "$KIT/target_env.py" ] || { warn "knobs: target_env.py missing -- skipping"; return 0; }
-  _n=0
-  for _kv in MIB3_SHIM_SINK=helper \
-             MIB3_SHIM_FPS=60 \
-             MIB3_SHIM_NAVTEXT=filter \
-             MIB3_SHIM_VIEWAREAS=1 \
-             MIB3_SHIM_VA_COUNT=4 \
-             MIB3_SHIM_VA_VISIBLE=0 \
-             MIB3_SHIM_VA_NOOUTSIDE=1 \
-             MIB3_SHIM_VA_INITIAL=2 \
-             "MIB3_SHIM_VA0=0,0,1280,480,0,0,1280,480" \
-             "MIB3_SHIM_VA1=0,0,1280,480,0,0,1280,440" \
-             "MIB3_SHIM_VA2=0,0,1280,480,0,10,1280,400" \
-             "MIB3_SHIM_VA3=0,0,1280,480,0,0,1280,360" \
-             "MIB3_SHIM_URL=maps:/car/instrumentcluster/map?showETA=no&maneuverLayout=topAligned&showSpeedLimit=no" \
-             MIB3_SHIM_CMDACK=1; do
-    /usr/bin/python "$KIT/target_env.py" "$_cp" "$_kv" >/dev/null 2>&1 && _n=$((_n+1))
-  done
-  step "knobs: $_n set on carplay pid $_cp (nav gate, safe area, fps/sink/url)"
+  if /usr/bin/python "$KIT/target_env.py" "$_cp" \
+       MIB3_SHIM_SINK=helper \
+       MIB3_SHIM_FPS=60 \
+       MIB3_SHIM_NAVTEXT=filter \
+       MIB3_SHIM_VIEWAREAS=1 \
+       MIB3_SHIM_VA_COUNT=4 \
+       MIB3_SHIM_VA_VISIBLE=0 \
+       MIB3_SHIM_VA_NOOUTSIDE=1 \
+       MIB3_SHIM_VA_INITIAL=2 \
+       "MIB3_SHIM_VA0=0,0,1280,480,0,0,1280,480" \
+       "MIB3_SHIM_VA1=0,0,1280,480,0,0,1280,440" \
+       "MIB3_SHIM_VA2=0,0,1280,480,0,10,1280,400" \
+       "MIB3_SHIM_VA3=0,0,1280,480,0,0,1280,360" \
+       "MIB3_SHIM_URL=maps:/car/instrumentcluster/map?showETA=no&maneuverLayout=topAligned&showSpeedLimit=no" \
+       MIB3_SHIM_CMDACK=1 >/dev/null 2>&1; then
+    printf '%s\n' "$_cp" > /dev/shm/pathb_knobs.pid 2>/dev/null
+    step "knobs: 14 set in one batch on carplay pid $_cp (fps=60, map-only URL, safearea=v2)"
+  else
+    warn "knobs: batch set failed for carplay pid $_cp -- daemon will retry"
+  fi
 }
 knobs
 

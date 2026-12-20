@@ -89,8 +89,11 @@ SLOG=$RAM/pathb_sender.log
 MUXER=${PATHB_MUXER:-/tmp/kit/mib3clusterstream}
 DELIVER=${PATHB_DELIVER:-$HERE/deliver_ctl.sh}
 DELAYLOG=$RAM/pathb_deliver.log
+DST_EXPLICIT=${PATHB_DST:-}
+GPORT_EXPLICIT=${PATHB_GROUP_PORT:-}
 DST=${PATHB_DST:-ff14::2:4%eth0.5}
 GPORT=${PATHB_GROUP_PORT:-42800}
+DST_DISCOVERED=0
 BENCH=${PATHB_BENCH:-0}
 SCOMM=${PATHB_D_SENDER_COMM:-}     # bench seam: expected /proc comm of the sender
 
@@ -212,8 +215,57 @@ sender_alive(){
   return 0
 }
 
+detect_cluster_iface(){
+  # Golf 8 / MQB Evo streams cluster video on VLAN 3 (%eth0.3);
+  # Passat/Arteon / MQB Classic uses VLAN 5 (%eth0.5).
+  _if=""
+  if [ -d /sys/class/net/eth0.3 ] && [ ! -d /sys/class/net/eth0.5 ]; then
+    _if="eth0.3"
+  elif [ -d /sys/class/net/eth0.5 ] && [ ! -d /sys/class/net/eth0.3 ]; then
+    _if="eth0.5"
+  elif [ -r /lge/app_ro/graphics/multi-display/multi-screen-server ]; then
+    _if=$(strings /lge/app_ro/graphics/multi-display/multi-screen-server 2>/dev/null \
+          | sed -n 's/^%\(eth0\.[0-9][0-9]*\)$/\1/p' | head -n1)
+  fi
+  printf '%s' "${_if:-eth0.5}"
+}
+
+discover_cluster_endpoint(){
+  # Populate DST and GPORT from the unit's live RSI streamParameters and VLAN
+  # interface when the operator did not pin PATHB_DST / PATHB_GROUP_PORT.
+  [ "$BENCH" = "1" ] && { DST_DISCOVERED=1; return 0; }
+  [ "$DST_DISCOVERED" = "1" ] && return 0
+  DST_DISCOVERED=1
+  _ip=""
+  _port=""
+  if command -v curl >/dev/null 2>&1; then
+    _sp=$(curl -sS --max-time 3 "http://${MIB3_DLV_RSI:-127.0.0.1}:${MIB3_DLV_DMP:-49600}/displaymanagement/streamParameters" 2>/dev/null || true)
+    _line=$(printf '%s' "$_sp" | sed 's/},{/}\
+{/g' | grep '"name":"navi-kombi-streamparameters"' | head -n1)
+    if [ -n "$_line" ]; then
+      _ip=$(printf '%s' "$_line" | sed -n 's/.*"ipAddress":"\([^"]*\)".*/\1/p' | head -n1)
+      [ -n "$_ip" ] || _ip=$(printf '%s' "$_line" | sed -n 's/.*"ip":"\([^"]*\)".*/\1/p' | head -n1)
+      _port=$(printf '%s' "$_line" | sed -n 's/.*"port":\([0-9][0-9]*\).*/\1/p' | head -n1)
+    fi
+  fi
+  if [ -z "$DST_EXPLICIT" ]; then
+    _if=$(detect_cluster_iface)
+    case "${_ip:-}" in
+      *%*) DST="$_ip" ;;
+      "")  DST="ff14::2:4%$_if" ;;
+      *)   DST="${_ip}%$_if" ;;
+    esac
+  fi
+  if [ -z "$GPORT_EXPLICIT" ] && [ -n "${_port:-}" ]; then
+    GPORT="$_port"
+  fi
+  log "endpoint: dst=$DST port=$GPORT (explicit_dst=${DST_EXPLICIT:-no} rsi_ip=${_ip:-none} rsi_port=${_port:-none})"
+  return 0
+}
+
 sender_start(){
   sender_alive && return 0
+  discover_cluster_endpoint
   [ -x "$MUXER" ] || { log "sender: not executable ($MUXER)"; return 1; }
   rm -f "$SCTL"
   : >"$SLOG"
@@ -347,6 +399,49 @@ diagnose(){
   log "diagnostics archived in $RAM/pathb_diag"
 }
 
+probe_oem_seed(){
+  [ "$BENCH" = "1" ] && return 1
+  [ -x "$MUXER" ] || return 1
+  _sb="$RAM/oem_seed.bin"
+  rm -f "$_sb"
+  "$MUXER" --probe --probe-video-only --dst "$DST" --port "$GPORT" --probe-secs 1 --probe-count 8 --out "file:$_sb" >/dev/null 2>&1 || true
+  [ -s "$_sb" ] || return 1
+  _so=$(/usr/bin/python -c '
+import struct, sys
+d = open(sys.argv[1], "rb").read()
+seq = None
+pts = None
+off = 0
+while off + 1140 <= len(d):
+    dg = bytearray(d[off:off+1140])
+    off += 1140
+    if dg[0] != 0x80 or (dg[1] & 0x7f) != 33:
+        continue
+    seq = (dg[2] << 8) | dg[3]
+    for k in range(6):
+        tp = dg[12+k*188:12+(k+1)*188]
+        if tp[0] != 0x47:
+            continue
+        pid = ((tp[1] & 0x1f) << 8) | tp[2]
+        if pid != 0x11:
+            continue
+        afc = (tp[3] >> 4) & 3
+        if afc in (2, 3) and tp[4] >= 7 and (tp[5] & 0x10):
+            pts = (tp[6]<<25)|(tp[7]<<17)|(tp[8]<<9)|(tp[9]<<1)|(tp[10]>>7)
+        elif (tp[1] & 0x40) and (afc & 1):
+            poff = 4 + (1 + tp[4] if afc == 3 else 0)
+            if poff + 14 <= 188 and tp[poff] == 0 and tp[poff+1] == 0 and tp[poff+2] == 1 and (tp[poff+7] & 0x80):
+                p = tp[poff+9:poff+14]
+                pts = (((p[0]>>1)&7)<<30)|(p[1]<<22)|(((p[2]>>1)&0x7f)<<15)|(p[3]<<7)|((p[4]>>1)&0x7f)
+if seq is not None and pts is not None:
+    sys.stdout.write("%d %d\n" % (seq, pts))
+' "$_sb" 2>/dev/null || true)
+  rm -f "$_sb"
+  [ -n "${_so:-}" ] || return 1
+  printf '%s' "$_so"
+  return 0
+}
+
 # ------------------------------------------------------------------ the lease
 takeover(){  # -> 0 on success; the caller sets ACTIVE
   _t0=$(now_ms)
@@ -355,6 +450,20 @@ takeover(){  # -> 0 on success; the caller sets ACTIVE
   # need it, rather than refusing to arm at boot.
   if [ -z "${PORT:-}" ]; then
     discover_port || { log "TAKEOVER: MS-S has no stream yet, so there is no port to take -- not arming"; return 1; }
+  fi
+  _seed_seq=""; _seed_pts=""; _seed_ms=0
+  _seed_out=$(probe_oem_seed 2>/dev/null || true)
+  if [ -n "${_seed_out:-}" ]; then
+    _seed_seq=${_seed_out%% *}
+    _seed_pts=${_seed_out#* }
+    _seed_ms=$(now_ms)
+    case "${_seed_seq:-}" in ''|*[!0-9]*) _seed_seq="" ;; esac
+    case "${_seed_pts:-}" in ''|*[!0-9]*) _seed_pts="" ;; esac
+    if [ -n "$_seed_seq" ] && [ -n "$_seed_pts" ]; then
+      log "TAKEOVER: OEM seed seq=$_seed_seq pts=$_seed_pts"
+    else
+      _seed_seq=""; _seed_pts=""
+    fi
   fi
   log "TAKEOVER: phone has frames (au=$S_AU); park + bind"
   park & _parkpid=$!
@@ -368,7 +477,18 @@ takeover(){  # -> 0 on success; the caller sets ACTIVE
       [ $(( $(now_ms) - _tk_done_at )) -gt 1500 ] && break
     fi
     if port_free; then
-      ctl "bind $PORT"
+      _use_seq=""; _use_pts=""
+      if [ -n "$_seed_seq" ] && [ -n "$_seed_pts" ]; then
+        _dt=$(( $(now_ms) - _seed_ms ))
+        [ "$_dt" -lt 0 ] && _dt=0
+        _use_seq=$(( (_seed_seq + 10) & 65535 ))
+        _use_pts=$(( _seed_pts + _dt * 90 ))
+      fi
+      if [ -n "$_use_seq" ] && [ -n "$_use_pts" ]; then
+        ctl "bind $PORT $_use_seq $_use_pts"
+      else
+        ctl "bind $PORT"
+      fi
       _w=$(now_ms)
       while [ $(( $(now_ms) - _w )) -lt 800 ]; do
         read_sender
@@ -482,56 +602,30 @@ knobs_once(){   # once per carplay process, never per session (it is a ptrace)
   _cp=$(pidof carplay 2>/dev/null | awk '{print $1}')
   [ -n "${_cp:-}" ] || return 0
   [ "$KNOBS_PID" = "$_cp" ] && return 0
-  [ -f /tmp/kit/target_env.py ] || return 0
-  if /usr/bin/python /tmp/kit/target_env.py "$_cp" MIB3_SHIM_SINK=helper >/dev/null 2>&1; then
-    # THE SHIM'S CONFIGURATION LIVES HERE, NOT IN A ONE-OFF ENV POKE, and a reboot
-    # must reproduce it exactly:
-    #   SINK=helper   frames must leave the process at all
-    #   FPS=60        the phone uses this as its rate (26.6 fps delivered)
-    #   VIEWAREAS=1   the safe area.  The phone composes the cluster scene
-    #                 inside the advertised safe box, and with that box equal
-    #                 to the whole panel the vehicle marker and Apple's
-    #                 road-name text sit low enough to fall into the ECU's
-    #                 transparent bottom strip (mileage / seatbelt lamps).
-    #                 Four areas are declared so the safe height can be
-    #                 compared live from the control inbox (v0..v3, next,
-    #                 prev) without a replug.  The keeper is VA_INITIAL=2,
-    #                 whose safe box sits 20 px higher than area 1's; its top
-    #                 edge is then dropped 10 px (safe y=10) because the phone
-    #                 composed the scene too high on the panel.  Only the
-    #                 origin moves: the box keeps its 1280x400 size, so the
-    #                 phone's card class is unchanged.
-    #                 Only the safe box changes: the visible frame stays the
-    #                 full panel (VA_VISIBLE=0), because shrinking it is what
-    #                 got the 111 stream rejected at activation.  The earlier
-    #                 "VIEWAREAS=1 is buggy here" note referred to the
-    #                 multi-area card advert, not to this.
-    #   URL=...       map-only, no ETA, no speed limit, card top-aligned
-    #   NAVTEXT=filter  drop the car's own address and arrival-time bands.
-    #                 The cluster draws them itself from nav text carplay
-    #                 posts to simplenav, and the shim's nav-text gate
-    #                 (mib3navtext.c) drops those records at
-    #                 /tmp/Simple_Socket.  Without this line the gate is
-    #                 inert, because its default is off, and the bands
-    #                 return; the revert is to set it to off and replug the
-    #                 phone.
-    for _kv in MIB3_SHIM_FPS=60 \
-               MIB3_SHIM_VIEWAREAS=1 \
-               MIB3_SHIM_VA_COUNT=4 \
-               MIB3_SHIM_VA_VISIBLE=0 \
-               MIB3_SHIM_VA_NOOUTSIDE=1 \
-               MIB3_SHIM_VA_INITIAL=2 \
-               "MIB3_SHIM_VA0=0,0,1280,480,0,0,1280,480" \
-               "MIB3_SHIM_VA1=0,0,1280,480,0,0,1280,440" \
-               "MIB3_SHIM_VA2=0,0,1280,480,0,10,1280,400" \
-               "MIB3_SHIM_VA3=0,0,1280,480,0,0,1280,360" \
-               "MIB3_SHIM_URL=maps:/car/instrumentcluster/map?showETA=no&maneuverLayout=topAligned&showSpeedLimit=no" \
-               MIB3_SHIM_CMDACK=1 \
-               MIB3_SHIM_NAVTEXT=filter; do
-      /usr/bin/python /tmp/kit/target_env.py "$_cp" "$_kv" >/dev/null 2>&1
-    done
+  if [ "$(cat "$RAM/pathb_knobs.pid" 2>/dev/null)" = "$_cp" ]; then
     KNOBS_PID=$_cp
-    log "prepare: shim knobs set for carplay pid $_cp (sink=helper fps=60 navtext=filter safearea=v2(400@y10) VA_INITIAL=2, MHI2 scene)"
+    log "prepare: shim knobs already set for carplay pid $_cp (skipping duplicate ptrace)"
+    return 0
+  fi
+  [ -f /tmp/kit/target_env.py ] || return 0
+  if /usr/bin/python /tmp/kit/target_env.py "$_cp" \
+       MIB3_SHIM_SINK=helper \
+       MIB3_SHIM_FPS=60 \
+       MIB3_SHIM_VIEWAREAS=1 \
+       MIB3_SHIM_VA_COUNT=4 \
+       MIB3_SHIM_VA_VISIBLE=0 \
+       MIB3_SHIM_VA_NOOUTSIDE=1 \
+       MIB3_SHIM_VA_INITIAL=2 \
+       "MIB3_SHIM_VA0=0,0,1280,480,0,0,1280,480" \
+       "MIB3_SHIM_VA1=0,0,1280,480,0,0,1280,440" \
+       "MIB3_SHIM_VA2=0,0,1280,480,0,10,1280,400" \
+       "MIB3_SHIM_VA3=0,0,1280,480,0,0,1280,360" \
+       "MIB3_SHIM_URL=maps:/car/instrumentcluster/map?showETA=no&maneuverLayout=topAligned&showSpeedLimit=no" \
+       MIB3_SHIM_CMDACK=1 \
+       MIB3_SHIM_NAVTEXT=filter >/dev/null 2>&1; then
+    KNOBS_PID=$_cp
+    printf '%s\n' "$_cp" > "$RAM/pathb_knobs.pid" 2>/dev/null
+    log "prepare: shim knobs set (batch) for carplay pid $_cp (sink=helper fps=60 navtext=filter safearea=v2(400@y10) VA_INITIAL=2, map-only URL)"
   fi
 }
 

@@ -339,12 +339,14 @@ oracle_start() {
   # curl writes the file itself, so $! is the curl pid (killable) and the harness'
   # pkill pattern ("curl -sN --max-time 3600 http://127.0.0.1:$LOGPORT") still matches.
   nohup curl -sN --max-time 3600 "http://$RSI:$LOGPORT/" >> "$MSSLOG" 2>/dev/null &
-  echo $! > "$OPID" 2>/dev/null
+  _cpid=$!
+  echo "$_cpid" > "$OPID" 2>/dev/null
   # readiness is an EVENT (a line ARRIVING), not a fixed 2 s sleep -- and it is
   # growth, not size: after a rotation the file is non-empty before curl starts.
   _i=0
   while [ "$_i" -lt 20 ]; do
     [ "$(oracle_mark)" -gt "${_s0:-0}" ] && break
+    kill -0 "$_cpid" 2>/dev/null || break
     nap 0.1; _i=$((_i+1))
   done
   if [ "$(oracle_mark)" -gt "${_s0:-0}" ]; then say "oracle live (pid $(cat "$OPID" 2>/dev/null)) -> $MSSLOG"
@@ -594,9 +596,18 @@ handover_park() {
     say "HANDOVER PARK: nav was already absent; no stop expected"
     return 0
   fi
-  bc "handover:park $NAVU"; h DELETE "http://$RSI:$DMP$NAVU" >/dev/null; echo
+  bc "handover:park-detach $NAVU"
+  h POST "http://$RSI:$DMP$NAVU" '{"streamParameters":{}}' >/dev/null; echo
+  _chk="$(curl -sS --max-time 4 "http://$RSI:$DMP$NAVU" 2>/dev/null || true)"
+  case "$_chk" in
+    *navi-kombi-streamparameters*)
+      bc "handover:park-fallback-delete $NAVU"
+      h DELETE "http://$RSI:$DMP$NAVU" >/dev/null; echo ;;
+    *)
+      say "HANDOVER PARK: detached streamParameters via POST (surface preserved)" ;;
+  esac
   if [ "${NOOR:-0}" = "1" ]; then
-    sleep 3; say "HANDOVER PARK: DEGRADED (no oracle) -- slept 3s instead of waiting for STOP STREAMING"
+    nap 1; say "HANDOVER PARK: DEGRADED (no oracle) -- slept 1s instead of waiting for STOP STREAMING"
     return 0
   fi
   # WAIT for MS-S to say it stopped -- this is the (ip,port) being freed
@@ -988,11 +999,16 @@ handover_back() {
     sub0; h POST "http://$RSI:$DMP/displaymanagement/renderingSurfaces" \
       "{\"name\":\"$NAVNAME\",\"display\":\"$DISP\",\"streamParameters\":\"$SP\",\"topLeftX\":0,\"topLeftY\":0,\"width\":1280,\"height\":480}" >/dev/null; sub_add post; echo
   else
-    say "HANDOVER BACK: the nav element is already present (trap predicted: no startShare will come without a resync)"
+    if [ -n "$SP" ]; then
+      sub0; bc "handover:back:reattach-nav $NAVU"; sub_add sync
+      sub0; h POST "http://$RSI:$DMP$NAVU" "{\"streamParameters\":\"$SP\"}" >/dev/null; sub_add post; echo
+    else
+      say "HANDOVER BACK: the nav element is already present (no streamParameters uri)"
+    fi
   fi
   if [ "${NOOR:-0}" = "1" ]; then
     say "HANDOVER BACK: DEGRADED (no oracle) -- mutations sent; cannot verify the encoder"
-    nap 3
+    nap 1
     return 0
   fi
   tstep mutations

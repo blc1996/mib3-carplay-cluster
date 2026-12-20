@@ -675,16 +675,17 @@ void mux_access_unit(Runtime *runtime, const u8 *unit, int bytes, u64 presentati
     u8 packet[TRANSPORT_PACKET_BYTES];
     u8 pes[PAYLOAD_BYTES_PLAIN + 32];
     u64 now = current_time_ms();
+    AccessUnitInfo auInfo;
     int wantPcr, headerBytes, room, first, offset;
 
-    /* RFC 2250 section 2: for a transport stream the RTP timestamp is a
-     * transmission-time clock tied to the PCR, not the presentation time. Here
-     * the PCR, the PTS and the start of the unit's slot are one instant, so the
-     * PTS is that clock. Keeping that identity is a decision, not a coincidence:
-     * see docs/development/pathb-wire-format.md. */
-    mux->rtpTimestamp = (u32)presentationTicks;
+    access_unit_inspect(unit, (usize_t)bytes, &auInfo);
 
-    if (mux->programAssociationLastMs == 0 || now - mux->programAssociationLastMs >= PSI_REPEAT_INTERVAL_MS) {
+    /* Match the unit's OEM multi-screen-server (TransportStream::process):
+     * RTP header timestamp carries the 1 kHz monotonic millisecond clock,
+     * while TS PCR and PES PTS stay on the 90 kHz presentationTicks clock. */
+    mux->rtpTimestamp = (u32)now;
+
+    if (mux->programAssociationLastMs == 0 || auInfo.hasIdr || now - mux->programAssociationLastMs >= PSI_REPEAT_INTERVAL_MS) {
         pack_program_association(packet, mux->transportStreamId, mux->pmtPid, mux->continuityPat++ & 0x0F);
         mux_push(runtime, packet);
         pack_program_map(packet, mux->pmtPid, mux->pcrPid, mux->elementaryPid, mux->continuityPmt++ & 0x0F);
@@ -693,7 +694,7 @@ void mux_access_unit(Runtime *runtime, const u8 *unit, int bytes, u64 presentati
     }
 
     headerBytes = write_pes_header(pes, presentationTicks);
-    wantPcr = (mux->programClockLastMs == 0 || now - mux->programClockLastMs >= PCR_REPEAT_INTERVAL_MS);
+    wantPcr = (mux->programClockLastMs == 0 || auInfo.hasIdr || now - mux->programClockLastMs >= PCR_REPEAT_INTERVAL_MS);
     room = (wantPcr ? PAYLOAD_BYTES_WITH_PCR : PAYLOAD_BYTES_WITH_RAI) - headerBytes;
     first = bytes < room ? bytes : room;
     memcpy(pes + headerBytes, unit, (usize_t)first);
@@ -1967,6 +1968,17 @@ void session_run(Runtime *runtime, int listener)
                 if (action == 1) {
                     output_bind(runtime, runtime->control.requestedPort);
                     if (stream->outFd >= 0) {
+                        if (runtime->control.requestedSeedSeq >= 0)
+                            stream->mux.sequence = (u16)(runtime->control.requestedSeedSeq & 0xFFFF);
+                        if (runtime->control.requestedSeedPts > 0) {
+                            stream->mux.presentationTimeTicks = runtime->control.requestedSeedPts;
+                            session->clock.wallBaseMs = 0;
+                            session->clock.ptsBaseTicks = 0;
+                        }
+                        if (runtime->control.requestedSeedSeq >= 0 || runtime->control.requestedSeedPts > 0)
+                            log_message("ctl: seeded seq=%u pts=%lu",
+                                        (unsigned)stream->mux.sequence,
+                                        (unsigned long)stream->mux.presentationTimeTicks);
                         stream->mux.programAssociationLastMs = 0;
                         session->streaming = 0;
                         session->headerPending = 1;
@@ -2002,6 +2014,7 @@ static int g_fileUnitLengths[FILE_ACCESS_UNIT_LIMIT];
 static void play_file(Runtime *runtime, Options *options, int unitCount)
 {
     Stream *stream = &runtime->stream;
+    u64 basePts = options->seedPts;
 
     stream->pipe.unitPaced = 0;                          /* file mode is unpaced */
     for (u64 frame = 0;; frame++) {
@@ -2014,7 +2027,7 @@ static void play_file(Runtime *runtime, Options *options, int unitCount)
                 ? stream->mux.presentationTimeTicks + (TICKS_PER_SECOND / (u64)(options->framesPerSecond > 0 ? options->framesPerSecond : DEFAULT_VIDEO_FPS))
                 : TICKS_PER_SECOND;
         } else {
-            presentationTicks = (current_time_ms() - stream->mux.startMs) * TICKS_PER_MILLISECOND;
+            presentationTicks = basePts + (current_time_ms() - stream->mux.startMs) * TICKS_PER_MILLISECOND;
             if (presentationTicks <= stream->mux.presentationTimeTicks)
                 presentationTicks = stream->mux.presentationTimeTicks + 1;
         }
@@ -2187,12 +2200,23 @@ int output_socket_open(OutputSettings *output)
 
     {   unsigned index = if_nametoindex(output->interfaceName);
         if (index) setsockopt(descriptor, IPPROTO_IPV6, IPV6_MULTICAST_IF, &index, sizeof index); }
-    {   int hop = 1; setsockopt(descriptor, IPPROTO_IPV6, IPV6_MULTICAST_HOPS, &hop, sizeof hop); }
+    {   int hop = 255;
+        if (setsockopt(descriptor, IPPROTO_IPV6, IPV6_MULTICAST_HOPS, &hop, sizeof hop) < 0)
+            log_message("IPV6_MULTICAST_HOPS=%d failed (continuing)", hop);
+        else
+            log_message("IPV6_MULTICAST_HOPS=%d set", hop); }
     {   int loop = 1; setsockopt(descriptor, IPPROTO_IPV6, IPV6_MULTICAST_LOOP, &loop, sizeof loop); }
 #if defined(UNIT_HAS_BINDTODEVICE)
     if (output->interfaceName && *output->interfaceName)
         setsockopt(descriptor, SOL_SOCKET, SO_BINDTODEVICE, output->interfaceName,
                    (unsigned)strlen(output->interfaceName));
+#endif
+#if defined(UNIT_HAS_PRIORITY)
+    {   int priority = 3;
+        if (setsockopt(descriptor, SOL_SOCKET, SO_PRIORITY, &priority, sizeof priority) < 0)
+            log_message("SO_PRIORITY=%d failed (continuing)", priority);
+        else
+            log_message("SO_PRIORITY=%d set", priority); }
 #endif
 
     if (output->sourcePort > 0 || (output->sourceAddress && *output->sourceAddress)) {
@@ -2270,6 +2294,18 @@ void output_unbind(Runtime *runtime)
     supervisor_publish(runtime, 1);
 }
 
+static u64 parse_u64(const char *text)
+{
+    u64 value = 0;
+    if (!text) return 0;
+    while (*text == ' ' || *text == '\t') text++;
+    while (*text >= '0' && *text <= '9') {
+        value = value * 10ull + (u64)(*text - '0');
+        text++;
+    }
+    return value;
+}
+
 /* 0 = nothing new, 1 = bind, 2 = unbind, -1 = unrecognised (never acted on) */
 int control_poll(Runtime *runtime)
 {
@@ -2302,10 +2338,31 @@ int control_poll(Runtime *runtime)
 
     if (!strncmp(buffer, "bind", 4)) {
         /* The port travels WITH the command, so a supervisor that discovers a new
-         * multi-screen-server port never has to restart this process. */
-        int requested = atoi(buffer + 4);
-        if (requested > 0 && requested < 65536) { control->requestedPort = requested; action = 1; }
-        else { log_message("ctl: 'bind' without a valid port -- ignored"); action = -1; }
+         * multi-screen-server port never has to restart this process. Optional
+         * trailing <seq> [pts] continue the OEM stream's sequence/clock. */
+        const char *p = buffer + 4;
+        int requested;
+        control->requestedSeedSeq = -1;
+        control->requestedSeedPts = 0;
+        while (*p == ' ' || *p == '\t') p++;
+        requested = atoi(p);
+        if (requested > 0 && requested < 65536) {
+            control->requestedPort = requested;
+            while (*p >= '0' && *p <= '9') p++;
+            while (*p == ' ' || *p == '\t') p++;
+            if (*p >= '0' && *p <= '9') {
+                int s = atoi(p);
+                if (s >= 0) control->requestedSeedSeq = s;
+                while (*p >= '0' && *p <= '9') p++;
+                while (*p == ' ' || *p == '\t') p++;
+                if (*p >= '0' && *p <= '9')
+                    control->requestedSeedPts = parse_u64(p);
+            }
+            action = 1;
+        } else {
+            log_message("ctl: 'bind' without a valid port -- ignored");
+            action = -1;
+        }
     } else if (!strncmp(buffer, "unbind", 6)) {
         action = 2;
     } else {
@@ -2335,6 +2392,8 @@ static void options_set_defaults(Options *options)
     options->statePath = DEFAULT_STATE_PATH;
     options->controlPath = DEFAULT_CONTROL_PATH;
     options->probeCount = -1;
+    options->seedSeq = -1;
+    options->seedPts = 0;
 }
 
 int parse_options(int argc, char **arguments, Options *options)
@@ -2369,6 +2428,8 @@ int parse_options(int argc, char **arguments, Options *options)
         else if (!strcmp(argument, "--tsid") && value) { options->transportStreamId = atoi(value); index++; }
         else if (!strcmp(argument, "--pmt-pid") && value) { options->pmtPid = atoi(value); index++; }
         else if (!strcmp(argument, "--es-pid") && value) { options->elementaryPid = atoi(value); index++; }
+        else if (!strcmp(argument, "--seed-seq") && value) { options->seedSeq = atoi(value); index++; }
+        else if (!strcmp(argument, "--seed-pts") && value) { options->seedPts = parse_u64(value); index++; }
         else if (!strcmp(argument, "--fps") && value) { options->framesPerSecond = atoi(value); index++; }
         else if (!strcmp(argument, "--loop")) options->loop = 1;
         else if (!strcmp(argument, "--realtime")) options->realtime = 1;
@@ -2476,6 +2537,8 @@ int mib3_run(int argc, char **arguments)
     stream->mux.pmtPid = options.pmtPid;
     stream->mux.elementaryPid = options.elementaryPid;
     stream->mux.pcrPid = options.elementaryPid;
+    if (options.seedSeq >= 0) stream->mux.sequence = (u16)(options.seedSeq & 0xFFFF);
+    if (options.seedPts > 0) stream->mux.presentationTimeTicks = options.seedPts;
     stream->pipe.stride = RTP_HEADER_BYTES + options.packetsPerDatagram * TRANSPORT_PACKET_BYTES;
 
     if (options.probe)

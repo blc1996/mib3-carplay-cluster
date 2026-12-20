@@ -315,6 +315,8 @@ typedef struct {
     char lastCommand[CONTROL_COMMAND_BYTES];
     u64  lastPollMs;
     int  requestedPort;
+    int  requestedSeedSeq;
+    u64  requestedSeedPts;
 } ControlChannel;
 
 typedef struct {
@@ -372,6 +374,8 @@ typedef struct {
     int probe, probeCount, probeSeconds, probeVideoOnly;
     int jitterMs, gapMs, gapEvery;
     int packetsPerDatagram, ssrc, transportStreamId, pmtPid, elementaryPid;
+    int seedSeq;
+    u64 seedPts;
     u32 spreadPercent;
 } Options;
 
