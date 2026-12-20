@@ -1,0 +1,41 @@
+# `MIB3-LG-Toolbox` Integration Scripts
+
+These two Python 2.7 scripts are adapted from **[bolo9823/MIB3-LG-Toolbox](https://github.com/bolo9823/MIB3-LG-Toolbox)** (MIT License) to add persistent, RAM-only startup of `mib3-carplay-cluster` on VW MIB3 (LG / MOI3) head units — including **2024+ SFD2-locked Golf Mk8 units without GEM access**.
+
+> **Important:** This directory contains **only** the open-source Python scripts (`modcenter.py` and `bridge.py`). It intentionally does **not** redistribute any OEM firmware files, signatures (`Meta/`), SWDL payloads (`Data/`), or third-party `.pkg`/`.jar` bundles (`modcenter-store/`, `smartlink-store/`). Obtain the base Toolbox package directly from the upstream project.
+
+## What Was Changed
+
+### `bridge.py`
+- Added `/lge/app_rw/bt/prework_btapp.sh` (via `btapp.service`) to `CANDIDATES`.
+- On 2024+ Golf Mk8 firmware, `btapp.service` runs `ExecStartPre=/bin/sh /lge/app_rw/bt/prework_btapp.sh` with `PermissionsStartOnly=yes`, providing a root boot hook when `wlan_startup.sh` and `btapp_boot.sh` run unprivileged.
+
+### `modcenter.py`
+- Updated `install(usb)` to atomically copy `up.sh`, `bin/*`, and `src/*` from `<usb>/modcenter/` into `/data/moi3-modcenter/`.
+- Updated the boot hook `BLOCK` (protected by the existing 4-boot safe-mode circuit breaker and `|| :` guard) to launch:
+  ```sh
+  /usr/bin/systemd-run --quiet --no-block --unit=moi3-cluster-manager \
+      --property=Type=simple /usr/bin/python2.7 -B \
+      /data/moi3-modcenter/src/control/cluster_manager.py run >/dev/null 2>&1 || :
+  ```
+- Added optional USB-triggered diagnostic dump helpers (`DEBUG_DUMP` during SWDL and `LIVE_DUMP` during normal boot, including optional `AF_PACKET` L2 header capture on `eth0` for cluster multicast debugging). Both are completely inactive unless you explicitly place those marker files on a USB stick.
+
+## Usage
+
+1. Download the base installer package from [bolo9823/MIB3-LG-Toolbox](https://github.com/bolo9823/MIB3-LG-Toolbox) onto a FAT32 USB drive.
+2. Copy the two scripts from this directory over the base package's `modcenter/`:
+   ```sh
+   cp contrib/mib3-lg-toolbox/modcenter.py /path/to/usb/modcenter/
+   cp contrib/mib3-lg-toolbox/bridge.py    /path/to/usb/modcenter/
+   ```
+3. Copy the cluster kit from the root of this repository into the USB drive's `modcenter/`:
+   ```sh
+   cp up.sh /path/to/usb/modcenter/
+   cp -R bin src /path/to/usb/modcenter/
+   ```
+4. Follow the step-by-step installation guide in [docs/golf-mk8-guide.md](../../docs/golf-mk8-guide.md).
+
+## License & Attribution
+
+- Original `modcenter.py` and `bridge.py`: **MIT License** — copyright **bolo9823 / MIB3-LG-Toolbox** contributors.
+- See the [upstream repository](https://github.com/bolo9823/MIB3-LG-Toolbox) for the original source and license text.
