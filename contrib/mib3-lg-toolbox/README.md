@@ -22,7 +22,7 @@ These two Python 2.7 scripts are adapted from **[bolo9823/MIB3-LG-Toolbox](https
 
 ## Usage
 
-1. Download the base installer package from [bolo9823/MIB3-LG-Toolbox](https://github.com/bolo9823/MIB3-LG-Toolbox) onto a FAT32 USB drive.
+1. Download [bolo9823/MIB3-LG-Toolbox](https://github.com/bolo9823/MIB3-LG-Toolbox) and copy the contents of **`MIB3-TOOLBOX-2.7-EN-INSTALL/`** (`Data/`, `Meta/`, `modcenter/`, `fix_hw_partnumber.sh`, etc.) to the root of a FAT32 USB drive.
 2. Copy the two scripts from this directory over the base package's `modcenter/`:
    ```sh
    cp contrib/mib3-lg-toolbox/modcenter.py /path/to/usb/modcenter/

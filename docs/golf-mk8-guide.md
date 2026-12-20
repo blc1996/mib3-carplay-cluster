@@ -10,6 +10,20 @@ Tested end-to-end on a **2024 US-spec VW Golf Mk8 GTI SE (MIB3 LG / MOI3, SFD2-l
 
 ---
 
+## Tested Vehicle & Firmware
+
+| Field | Value |
+| :--- | :--- |
+| **Vehicle** | 2024 US-spec VW Golf Mk8 GTI SE (MQB Evo, MIB3 LG / MOI3, SFD2-locked, no GEM) |
+| **Device part number** | `5H0035877D` |
+| **Hardware** | `H67` |
+| **Software** | `1990` |
+| **Control unit hardware** | `H49` |
+| **Control unit software** | `2103` |
+| **Navigation database** | `22.12` |
+
+---
+
 ## MQB Classic vs MQB Evo (Golf Mk8) Technical Fixes
 
 Upstream `mib3-carplay-cluster` was developed on MQB Classic (Passat/Arteon `R8830L_MU0883`). Getting it to render reliably on Golf Mk8 required the following fixes, all included in this fork:
@@ -21,6 +35,7 @@ Upstream `mib3-carplay-cluster` was developed on MQB Classic (Passat/Arteon `R88
 | **IPv6 Multicast Hop Limit** | Hardcoded `IPV6_MULTICAST_HOPS=1` | **`IPV6_MULTICAST_HOPS=255`** | **Critical fix.** On Golf Mk8, the gateway forwards `ff14::2:4` to the Digital Cockpit Pro and decrements Hop Limit by 1. `hop=1` packets were dropped at L3 before reaching the cluster. OEM sends `hop=255`. |
 | **RTP & TS Clocking** | 90 kHz RTP timestamp; fresh `seq`/`PTS` on takeover | **1 kHz monotonic ms RTP timestamp**, PAT+PMT+PCR on every IDR, plus pre-park OEM `seq` & `PCR`/`PTS` seeding (`--seed-seq` / `--seed-pts`) | Matches OEM `TransportStream::process` wire format and avoids clock discontinuity on takeover. |
 | **RSI Handover & Oracle** | `DELETE` nav surface; waited up to 6 s on closed port `54321` | `POST /displaymanagement/renderingSurfaces/<id> {"streamParameters":{}}` (preserving `navi-kombi-renderingsurface`, auto-falling back to `DELETE`); fast exit when port `54321` is closed | Cleaner handover back to OEM maps and faster takeover (~4 s total instead of 7.5 s+). |
+| **Shim Session Offsets** | Hardcoded `pairVerifySession` (`0x478`) and `aesKey` (`0x268`) offsets from `MU0883` | **Dynamic runtime capture** (`discover_session_security_offsets()` in `src/shim/mib3shim.c`) inspecting live AArch64 instructions of `AirPlayReceiverSessionSetHomeKitSecurityContext` and `AirPlayReceiverSessionSetSecurityInfo` (keeping `0x478` / `0x268` only as fallbacks) | Automatically adapts to `AirPlayReceiverSession` struct layout differences across MIB3 firmware trains (e.g., `0883` vs `1990`) without manual disassembly or recompiling. |
 | **Shim Stability** | `displayList` treated as `CFArrayRef`; nonzero default passed as `OSStatus *` to `CFDictionaryGetInt64` | Dereference `CFMutableArrayRef *inArray`; check key existence before `CFDictionaryGetInt64` | Prevented immediate CarPlay disconnect/crash upon connecting on 2024 firmware. |
 | **Shim Env Injection** | 14 sequential `target_env.py` `ptrace` attaches (20–45 s) | **Single batched `ptrace` attach** in `target_env.py` + `/dev/shm/pathb_knobs.pid` deduplication | Eliminated `up.sh` 45 s timeouts and the wireless CarPlay race that caused stale `fps=15` and fallback `601×297` left-half `safeArea`. |
 | **USB Feature Flag** | Opt-in (`mib3shim.enable` required) | **Enabled by default; opt-out via `mib3shim.disable`** (enforced in both `mib3shim.so` and `cluster_manager.py`) | Allows unplugging the USB stick for daily use while keeping an instant hardware kill-switch. |
@@ -44,7 +59,7 @@ This repository does **not** redistribute any OEM firmware files, signatures, or
 
 ### 1. Prepare the FAT32 USB Drive
 
-1. Obtain the base installer layout from **[bolo9823/MIB3-LG-Toolbox](https://github.com/bolo9823/MIB3-LG-Toolbox)** and copy it to the root of a **FAT32** USB drive.
+1. Download **[bolo9823/MIB3-LG-Toolbox](https://github.com/bolo9823/MIB3-LG-Toolbox)** and copy the contents of **`MIB3-TOOLBOX-2.7-EN-INSTALL/`** (`Data/`, `Meta/`, `modcenter/`, `fix_hw_partnumber.sh`, etc.) to the root of a **FAT32** USB drive.
 2. Overlay the two open-source integration scripts from [`contrib/mib3-lg-toolbox/`](../contrib/mib3-lg-toolbox/):
    ```sh
    cp contrib/mib3-lg-toolbox/modcenter.py /path/to/usb/modcenter/
@@ -100,10 +115,24 @@ maps:/car/instrumentcluster/map?showETA=no&maneuverLayout=topAligned&showSpeedLi
 ```
 To enable the Apple Maps top maneuver banner instead, remove `/map` from `MIB3_SHIM_URL` (e.g., `maps:/car/instrumentcluster?showETA=no&maneuverLayout=topAligned&showSpeedLimit=no`). You can also toggle `showETA=yes` and `showSpeedLimit=yes`.
 
-### Optional Diagnostics
-When installed with `contrib/mib3-lg-toolbox/modcenter.py`:
-- Place an empty `DEBUG_DUMP` file on a USB root and run SWDL to dump diagnostic logs without modifying `/data/moi3-modcenter`.
-- Place an empty `LIVE_DUMP` file on a USB root during normal boot to collect two live diagnostic snapshots (including raw `eth0` L2 header captures for multicast debugging) onto the USB drive.
+### Logging & Diagnostics
+
+On-unit runtime logs (stored in RAM to avoid flash wear):
+- `/tmp/mib3shim.log` — shim hook resolution, dynamically discovered `AirPlayReceiverSession` offsets, and alt-stream stats.
+- `/tmp/kit/up.log` — `up.sh` staging, MD5 checks, injection, and batched `target_env.py` output.
+- `/dev/shm/pathb_daemon.log`, `/dev/shm/pathb_sender.log`, `/dev/shm/pathb_deliver.log` — supervisor endpoint discovery, RSI handover, and sender frame/loss counters.
+- `/dev/shm/mib3-cluster-mgr/manager.log` — `cluster_manager.py` lifecycle events, safe-mode boot count, and USB kill-switch state.
+- `/data/moi3-modcenter/modcenter.log` — Mod Center daemon log.
+
+From a root shell, inspect status or bundle logs with:
+```sh
+sh /tmp/kit/pathbctl status
+/usr/bin/python2.7 -B /data/moi3-modcenter/src/control/cluster_manager.py cmd logs
+```
+
+Opt-in USB diagnostic marker files (when installed with `contrib/mib3-lg-toolbox/modcenter.py`; inactive unless present):
+- **`DEBUG_DUMP`**: Place an empty `DEBUG_DUMP` file on a FAT32 USB root and run SWDL to write `CLUSTER-DEBUG-<timestamp>/` without modifying `/data/moi3-modcenter`.
+- **`LIVE_DUMP`**: Place an empty `LIVE_DUMP` file on a FAT32 USB root during normal boot to collect two `CLUSTER-LIVE-<timestamp>/` snapshots (at ~35 s and ~105 s), including `--probe` output and raw `eth0` L2 multicast captures (`eth0_42800.txt` / `eth0_42800.bin`).
 
 ---
 
@@ -125,4 +154,4 @@ sh tools/build.sh        # -> bin/mib3clusterstream (MD5 1afba4cec3b1d72c12bc840
 
 ## Disclaimer
 
-This software is provided **AS IS**, without warranty of any kind, under the **GPL-3.0-or-later** license (and **MIT** for `contrib/mib3-lg-toolbox/`). Only tested on a **2024 US-spec VW Golf Mk8 GTI SE (MIB3 LG / MOI3)**. Use at your own risk; always verify compatibility before running on other head units or firmware trains.
+**Install and use at your own risk.** This software is provided **AS IS**, without warranty of any kind, express or implied, under the **GPL-3.0-or-later** license (and **MIT** for `contrib/mib3-lg-toolbox/`). It requires root privileges, injects into the live `carplay` process via `ptrace`, and installs a persistent boot hook when used with `contrib/mib3-lg-toolbox/`. Only tested on a **2024 US-spec VW Golf Mk8 GTI SE (Device `5H0035877D`, HW `H67`, SW `1990`, Control Unit HW `H49` / SW `2103`)**. You assume all risk regarding head-unit stability, vehicle warranty, compatibility with other firmware trains, and safe driving.
