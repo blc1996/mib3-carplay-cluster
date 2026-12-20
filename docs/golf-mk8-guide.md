@@ -1,6 +1,10 @@
 # Golf Mk8 (MQB Evo) Support & Persistence Guide
 
+> **Language:** English | [简体中文](golf-mk8-guide.zh-CN.md)
+
 This fork extends **[aslaniar/mib3-carplay-cluster](https://github.com/aslaniar/mib3-carplay-cluster)** to work on **VW Golf Mk8 (MQB Evo)** head units running **MIB3 LG / MOI3** — including **2024+ SFD2-locked vehicles with no GEM (Green Engineering Menu) access**.
+
+For a deep dive into how the root boot hook, SMACK labeling, `ptrace` injection, and GOT/PLT patching work, see **[How It Works](how-it-works.md)**.
 
 Tested end-to-end on a **2024 US-spec VW Golf Mk8 GTI SE (MIB3 LG / MOI3, SFD2-locked)** with wireless CarPlay, night/day appearance switching, and steering-wheel zoom.
 
@@ -40,16 +44,6 @@ Upstream `mib3-carplay-cluster` was developed on MQB Classic (Passat/Arteon `R88
 | **Shim Env Injection** | 14 sequential `target_env.py` `ptrace` attaches (20–45 s) | **Single batched `ptrace` attach** in `target_env.py` + `/dev/shm/pathb_knobs.pid` deduplication | Eliminated `up.sh` 45 s timeouts and the wireless CarPlay race that caused stale `fps=15` and fallback `601×297` left-half `safeArea`. |
 | **USB Feature Flag** | Opt-in (`mib3shim.enable` required) | **Enabled by default; opt-out via `mib3shim.disable`** (enforced in both `mib3shim.so` and `cluster_manager.py`) | Allows unplugging the USB stick for daily use while keeping an instant hardware kill-switch. |
 | **Persistence & Safety** | Manual `sh up.sh` per boot | `src/control/cluster_manager.py` + `contrib/mib3-lg-toolbox/` (via `prework_btapp.sh` root hook) | Automatic startup on every boot with a 4-boot safe-mode circuit breaker and PID-change auto-reinject. OEM CarPlay/nav binaries remain completely untouched (RAM-only). |
-
-### Golf Mk8 Wire Comparison (Verified with `AF_PACKET` L2 Capture)
-
-Every header field sent by `bin/mib3clusterstream` now matches OEM `multi-screen-server` bit-for-bit from Ethernet byte 0 through RTP byte 11:
-
-- DST MAC: `33:33:00:02:00:04`
-- 802.1Q VLAN: `0x8100` / `0x6003` (`pcp=3`, `vid=3`)
-- IPv6: `tc=0`, `fl=0`, `plen=0x047c`, `nh=17`, **`hop=255`**, dst `ff14::2:4`
-- UDP: OEM-discovered `sport` → `dport=42800`, `len=1148`
-- RTP: `V=2`, `PT=33`, `SSRC=100000`, 1 kHz monotonic ms timestamp
 
 ---
 

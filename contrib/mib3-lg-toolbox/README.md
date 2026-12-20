@@ -1,5 +1,7 @@
 # `MIB3-LG-Toolbox` Integration Scripts
 
+> **Language:** English | [简体中文](README.zh-CN.md)
+
 These two Python 2.7 scripts are adapted from **[bolo9823/MIB3-LG-Toolbox](https://github.com/bolo9823/MIB3-LG-Toolbox)** (MIT License) to add persistent, RAM-only startup of `mib3-carplay-cluster` on VW MIB3 (LG / MOI3) head units — including **2024+ SFD2-locked Golf Mk8 units without GEM access**.
 
 > **Important:** This directory contains **only** the open-source Python scripts (`modcenter.py` and `bridge.py`). It intentionally does **not** redistribute any OEM firmware files, signatures (`Meta/`), SWDL payloads (`Data/`), or third-party `.pkg`/`.jar` bundles (`modcenter-store/`, `smartlink-store/`). Obtain the base Toolbox package directly from the upstream project.
@@ -34,6 +36,7 @@ These two Python 2.7 scripts are adapted from **[bolo9823/MIB3-LG-Toolbox](https
    cp -R bin src /path/to/usb/modcenter/
    ```
 4. Follow the step-by-step installation guide in [docs/golf-mk8-guide.md](../../docs/golf-mk8-guide.md).
+5. To understand how the boot hook acquires root privileges and feeds into `ptrace` injection, see [docs/how-it-works.md](../../docs/how-it-works.md).
 
 ## License & Attribution
 
