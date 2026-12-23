@@ -18,7 +18,7 @@
 
 - **Golf Mk8 / MQB Evo 网络适配**：自动探测 `eth0.3`（VLAN 3）与 RSI 推流端点，设置 `SO_PRIORITY=3`（802.1Q PCP 3）与 **`IPV6_MULTICAST_HOPS=255`**（MQB Evo 网关转发组播包所必需），采用 1 kHz 单调毫秒 RTP 时间戳、每个 IDR 前插入 PAT+PMT+PCR，以及从原厂流继承 `seq`/`PCR`/`PTS`。
 - **动态捕获 `AirPlayReceiverSession` 偏移**：不再仅依赖上游基于 `MU0883` 硬编码的 `0x478`（`pairVerifySession`）和 `0x268`（`aesKey`）结构体偏移，[`src/shim/mib3shim.c`](src/shim/mib3shim.c) 中的 `discover_session_security_offsets()` 会在运行时扫描 `AirPlayReceiverSessionSetHomeKitSecurityContext` 与 `AirPlayReceiverSessionSetSecurityInfo` 的实时 AArch64 指令来动态解析这两个偏移（仅在匹配失败时回退到 `0x478` / `0x268`），以提升跨 MIB3 固件版本的兼容性。
-- **更快、更干净的接管切换**：使用保留渲染表面的 RSI 解绑请求（`POST {"streamParameters":{}}`，失败自动回退 `DELETE`），调试端口 `54321` 关闭时快速退出，并将 **`target_env.py` 合并为单次 `ptrace` 批量注入**（一次附加即可写入全部 14 个参数，60 fps）。
+- **更快、更干净的接管切换**：使用保留渲染表面的 RSI 解绑请求（`POST {"streamParameters":{}}`，失败自动回退 `DELETE`），调试端口 `54321` 关闭时快速退出，并将 **`target_env.py` 合并为单次 `ptrace` 批量注入**（一次附加即可写入全部 14 个参数，稳态 30 fps 零丢帧）。
 - **Shim 崩溃修复与 U 盘急停开关**：修复了 `AirPlayInfoArrayAddScreenDisplay` 中 `CFMutableArrayRef *` 解引用问题和 `dictionary_read_integer` 中 `CFDictionaryGetInt64` 默认参数 bug。默认启用，插上根目录含 **`mib3shim.disable`** 的任意 FAT32 U 盘即可即时关闭。
 - **无 GEM 持久化开机启动**：新增 [`src/control/cluster_manager.py`](src/control/cluster_manager.py)（4 次启动安全模式熔断、PID 变化自动重注、U 盘急停开关）以及开源的 [`contrib/mib3-lg-toolbox/`](contrib/mib3-lg-toolbox/) 集成脚本（`prework_btapp.sh` root 开机 hook）。本仓库不分发任何原厂固件或 SWDL 载荷。
 

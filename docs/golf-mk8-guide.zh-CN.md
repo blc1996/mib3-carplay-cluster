@@ -103,10 +103,11 @@
 - 在 **iOS 17.4+** 上，在 Apple Maps 中开始导航后，点击中控屏右上角的**双屏切换按钮**，即可把 *3D 车头朝上逐向导航* 切到仪表盘、*全局路线总览* 留到中控屏。
 
 ### 纯地图模式 vs 顶部转向横幅
-`up.sh` 与 `src/control/pathb_daemon.sh` 默认使用纯地图模式（`MIB3_SHIM_FPS=60`，`VA2 = 0,0,1280,480,0,10,1280,400`）：
+`up.sh` 与 `src/control/pathb_daemon.sh` 默认使用纯地图模式（`MIB3_SHIM_FPS=30`，`VA2 = 0,0,1280,480,0,10,1280,400`）：
 ```text
 maps:/car/instrumentcluster/map?showETA=no&maneuverLayout=topAligned&showSpeedLimit=no
 ```
+> **说明：** 稳态 `30 fps` 远低于发送端的 `2000 B/ms` 速率上限，可将 `drop` 保持为 `0`、延迟稳定在 `~400–470 ms`，避免 `60 fps` 突发码率导致的丢帧卡顿。
 如需启用 Apple Maps 顶部转向横幅，去掉 `MIB3_SHIM_URL` 中的 `/map` 即可（例如 `maps:/car/instrumentcluster?showETA=no&maneuverLayout=topAligned&showSpeedLimit=no`）。也可按需切换 `showETA=yes` 与 `showSpeedLimit=yes`。
 
 ### 日志与诊断

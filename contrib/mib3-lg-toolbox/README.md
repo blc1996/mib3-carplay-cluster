@@ -21,6 +21,7 @@ These two Python 2.7 scripts are adapted from **[bolo9823/MIB3-LG-Toolbox](https
       /data/moi3-modcenter/src/control/cluster_manager.py run >/dev/null 2>&1 || :
   ```
 - Added optional USB-triggered diagnostic dump helpers (`DEBUG_DUMP` during SWDL and `LIVE_DUMP` during normal boot, including optional `AF_PACKET` L2 header capture on `eth0` for cluster multicast debugging). Both are completely inactive unless you explicitly place those marker files on a USB stick.
+- Fixed the boot-time wall-clock jump bug in `run()` by switching `t0`/`now` from `time.time()` to `br.mono_ms()/1000.0` (`CLOCK_MONOTONIC`), so CAN/GPS time sync jumps during boot never skip `bootcount` reset or agent attach.
 
 ## Usage
 

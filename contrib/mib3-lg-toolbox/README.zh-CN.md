@@ -21,6 +21,7 @@
       /data/moi3-modcenter/src/control/cluster_manager.py run >/dev/null 2>&1 || :
   ```
 - 新增按需触发的 U 盘诊断导出辅助逻辑（SWDL 阶段的 `DEBUG_DUMP` 以及正常启动阶段的 `LIVE_DUMP`，支持可选的 `eth0` `AF_PACKET` L2 组播头抓包）。只有当你显式在 U 盘根目录放置相应标记文件时才会生效。
+- 修复 `run()` 中的开机时钟跳变 bug：将 `t0`/`now` 从 `time.time()` 改为单调时钟 `br.mono_ms()/1000.0`（`CLOCK_MONOTONIC`），防止 CAN/GPS 校时跳变导致跳过 `bootcount` 清零与 agent 挂载。
 
 ## 使用方法
 

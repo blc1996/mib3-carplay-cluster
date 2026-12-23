@@ -610,7 +610,7 @@ knobs_once(){   # once per carplay process, never per session (it is a ptrace)
   [ -f /tmp/kit/target_env.py ] || return 0
   if /usr/bin/python /tmp/kit/target_env.py "$_cp" \
        MIB3_SHIM_SINK=helper \
-       MIB3_SHIM_FPS=60 \
+       MIB3_SHIM_FPS=30 \
        MIB3_SHIM_VIEWAREAS=1 \
        MIB3_SHIM_VA_COUNT=4 \
        MIB3_SHIM_VA_VISIBLE=0 \
@@ -625,7 +625,7 @@ knobs_once(){   # once per carplay process, never per session (it is a ptrace)
        MIB3_SHIM_NAVTEXT=filter >/dev/null 2>&1; then
     KNOBS_PID=$_cp
     printf '%s\n' "$_cp" > "$RAM/pathb_knobs.pid" 2>/dev/null
-    log "prepare: shim knobs set (batch) for carplay pid $_cp (sink=helper fps=60 navtext=filter safearea=v2(400@y10) VA_INITIAL=2, map-only URL)"
+    log "prepare: shim knobs set (batch) for carplay pid $_cp (sink=helper fps=30 navtext=filter safearea=v2(400@y10) VA_INITIAL=2, map-only URL)"
   fi
 }
 

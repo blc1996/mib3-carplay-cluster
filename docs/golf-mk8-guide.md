@@ -103,10 +103,11 @@ This repository does **not** redistribute any OEM firmware files, signatures, or
 - On **iOS 17.4+**, start a route in Apple Maps and tap the **display-swap button in the upper-right corner** on the center screen to swap *3D Heading-Up Turn-by-Turn* onto the instrument cluster and *Route Overview* onto the center screen.
 
 ### Map-Only vs Maneuver Banner
-By default, `up.sh` and `src/control/pathb_daemon.sh` use map-only mode (`MIB3_SHIM_FPS=60`, `VA2 = 0,0,1280,480,0,10,1280,400`):
+By default, `up.sh` and `src/control/pathb_daemon.sh` use map-only mode (`MIB3_SHIM_FPS=30`, `VA2 = 0,0,1280,480,0,10,1280,400`):
 ```text
 maps:/car/instrumentcluster/map?showETA=no&maneuverLayout=topAligned&showSpeedLimit=no
 ```
+> **Note:** Steady `30 fps` stays well below the sender's `2000 B/ms` wire-rate ceiling, keeping `drop=0` and latency flat (`~400–470 ms`) instead of stuttering under `60 fps` bursts.
 To enable the Apple Maps top maneuver banner instead, remove `/map` from `MIB3_SHIM_URL` (e.g., `maps:/car/instrumentcluster?showETA=no&maneuverLayout=topAligned&showSpeedLimit=no`). You can also toggle `showETA=yes` and `showSpeedLimit=yes`.
 
 ### Logging & Diagnostics

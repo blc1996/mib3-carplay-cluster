@@ -720,11 +720,11 @@ def run():
     log('daemon start %s pid=%d'%(VERSION,os.getpid()))
     try:prepare_dirs()
     except Exception as e:log('dirs: %r'%e)
-    t0=time.time();who=None;attached=False;counted=False;last_view=0;hmi_seen=None
+    t0=br.mono_ms()/1000.0;who=None;attached=False;counted=False;last_view=0;hmi_seen=None
     live_usb=None;live_seen=0;live_dumps=0;live_last=0
     while True:
         try:
-            now=time.time()
+            now=br.mono_ms()/1000.0
             if not attached and now-t0<600:
                 if who is None or not alive(who):
                     who=find_hmi();hmi_seen=now if who else None

@@ -127,7 +127,7 @@ knobs() {
   [ -f "$KIT/target_env.py" ] || { warn "knobs: target_env.py missing -- skipping"; return 0; }
   if /usr/bin/python "$KIT/target_env.py" "$_cp" \
        MIB3_SHIM_SINK=helper \
-       MIB3_SHIM_FPS=60 \
+       MIB3_SHIM_FPS=30 \
        MIB3_SHIM_NAVTEXT=filter \
        MIB3_SHIM_VIEWAREAS=1 \
        MIB3_SHIM_VA_COUNT=4 \
@@ -141,7 +141,7 @@ knobs() {
        "MIB3_SHIM_URL=maps:/car/instrumentcluster/map?showETA=no&maneuverLayout=topAligned&showSpeedLimit=no" \
        MIB3_SHIM_CMDACK=1 >/dev/null 2>&1; then
     printf '%s\n' "$_cp" > /dev/shm/pathb_knobs.pid 2>/dev/null
-    step "knobs: 14 set in one batch on carplay pid $_cp (fps=60, map-only URL, safearea=v2)"
+    step "knobs: 14 set in one batch on carplay pid $_cp (fps=30, map-only URL, safearea=v2)"
   else
     warn "knobs: batch set failed for carplay pid $_cp -- daemon will retry"
   fi
