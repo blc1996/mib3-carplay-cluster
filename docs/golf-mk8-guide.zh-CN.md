@@ -64,7 +64,12 @@
    cp up.sh /path/to/usb/modcenter/
    cp -R bin src /path/to/usb/modcenter/
    ```
-4. 安全弹出 U 盘（macOS/Linux 先执行 `sync`）。
+4. *（可选）* 如需同时启用**自动启停默认关闭**（默认不启用，详见 [`contrib/startstop-off/README.zh-CN.md`](../contrib/startstop-off/README.zh-CN.md)）：
+   ```sh
+   cp contrib/startstop-off/startstop_off.jar /path/to/usb/modcenter/
+   ```
+   以后如需关闭，从 U 盘 `modcenter/` 中删除 `startstop_off.jar` 并重新运行一次 SWDL 即可彻底移除。
+5. 安全弹出 U 盘（macOS/Linux 先执行 `sync`）。
 
 > **说明：** 在 2024+ Golf Mk8 固件上，`bridge.py` 会将开机 hook 写入 `/lge/app_rw/bt/prework_btapp.sh`（借助 `btapp.service` 的 `PermissionsStartOnly=yes` 以 root 身份执行）。该 hook 受 `|| :` 和 4 次启动安全模式熔断保护。
 
@@ -118,6 +123,7 @@ maps:/car/instrumentcluster/map?showETA=no&maneuverLayout=topAligned&showSpeedLi
 - `/dev/shm/pathb_daemon.log`、`/dev/shm/pathb_sender.log`、`/dev/shm/pathb_deliver.log` — supervisor 端点探测、RSI 切换及发送端帧率/丢包统计。
 - `/dev/shm/mib3-cluster-mgr/manager.log` — `cluster_manager.py` 生命周期事件、安全模式计数与 U 盘急停状态。
 - `/data/moi3-modcenter/modcenter.log` — Mod Center 守护进程日志。
+- `/data/moi3-modcenter/agent/startstop.log` — 可选自动启停 Agent 日志（仅启用时生成）。
 
 在 root shell 下查看状态或打包日志：
 ```sh

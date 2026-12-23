@@ -23,6 +23,7 @@ Key additions over upstream [`aslaniar/mib3-carplay-cluster`](https://github.com
 - **Faster, cleaner takeover**: Surface-preserving RSI detach (`POST {"streamParameters":{}}` with `DELETE` fallback), fast exit when debug oracle port `54321` is closed, and **batched single-`ptrace` `target_env.py`** (setting all 14 knobs in one attach at steady 30 fps with zero frame drops).
 - **Shim crash fixes & USB kill-switch**: Fixed `CFMutableArrayRef *` dereference in `AirPlayInfoArrayAddScreenDisplay` and `CFDictionaryGetInt64` default-arg bug in `dictionary_read_integer`. Enabled by default with **opt-out `mib3shim.disable`** on any FAT32 USB drive.
 - **Persistent startup without GEM**: Added [`src/control/cluster_manager.py`](src/control/cluster_manager.py) (safe-mode circuit breaker, PID-change auto-reinject, USB kill-switch) and open-source [`contrib/mib3-lg-toolbox/`](contrib/mib3-lg-toolbox/) integration scripts (`prework_btapp.sh` root boot hook). No OEM firmware/SWDL payloads are redistributed.
+- **Optional Auto Start-Stop default-OFF (`contrib/startstop-off/`)**: Opt-in, RAM-only Java 8 agent for `MIBMain` that disables Start-Stop once per ignition cycle (no SFD2 unlock, no disk `.jar` patching, does not fight manual ON, honors `mib3shim.disable`). Off unless you explicitly copy `startstop_off.jar` onto your USB drive.
 
 See **[`docs/golf-mk8-guide.md`](docs/golf-mk8-guide.md)** for the full technical breakdown, installation screenshots, and usage tips, and **[`docs/how-it-works.md`](docs/how-it-works.md)** for how the root boot hook, `ptrace` injection, and GOT/PLT patching work.
 
@@ -70,6 +71,7 @@ src/control/           the resident supervisor, cluster_manager.py, CLI, and RSI
 src/inject/            ptrace + dlopen loader and batched target_env.py for live carplay
 contrib/mib3-lg-toolbox/
                        open-source modcenter.py / bridge.py integration scripts (MIT)
+contrib/startstop-off/ optional opt-in RAM-only Auto Start-Stop default-OFF Java agent (GPL-3.0-or-later)
 tools/                 analysis: PES/TS extraction, SPS dump, AU boundary checks, reports
 tests/                 the benches, unit tests, and H.264 fixture they replay
 bin/                   the pinned aarch64 builds the tests and up.sh expect
@@ -108,6 +110,16 @@ sh /tmp/kit/pathbctl stop       # stop the supervisor
 
 For persistent boot launch on Golf Mk8 (no GEM / no SFD2 unlock), see **[`docs/golf-mk8-guide.md`](docs/golf-mk8-guide.md)**.
 
+### Optional: Auto Start-Stop Default-OFF
+
+This feature is **disabled by default**. To opt in when installing via `MIB3-LG-Toolbox`, copy `startstop_off.jar` into `modcenter/` on your FAT32 USB drive before running SWDL:
+
+```sh
+cp contrib/startstop-off/startstop_off.jar /path/to/usb/modcenter/
+```
+
+See [`contrib/startstop-off/README.md`](contrib/startstop-off/README.md) for how it works, how to remove it, and build instructions.
+
 ## Logging & Diagnostics
 
 All runtime logs live in RAM (no flash wear):
@@ -117,6 +129,7 @@ All runtime logs live in RAM (no flash wear):
 - `/dev/shm/pathb_daemon.log`, `/dev/shm/pathb_sender.log`, `/dev/shm/pathb_deliver.log` — supervisor endpoint discovery, RSI handover, and sender frame/loss counters.
 - `/dev/shm/mib3-cluster-mgr/manager.log` — `cluster_manager.py` lifecycle events, safe-mode boot count, and USB kill-switch state.
 - `/data/moi3-modcenter/modcenter.log` — Mod Center daemon log (when using `contrib/mib3-lg-toolbox/`).
+- `/data/moi3-modcenter/agent/startstop.log` — optional Auto Start-Stop agent log (only when `startstop_off.jar` is enabled).
 
 Quick CLI inspection and bundling:
 
@@ -127,7 +140,7 @@ sh /tmp/kit/pathbctl status
 
 Opt-in USB diagnostic flags (when installed with `contrib/mib3-lg-toolbox/modcenter.py`; no SSH or GEM required — inactive unless the marker file is present):
 
-- **`DEBUG_DUMP`**: Place an empty `DEBUG_DUMP` file on a FAT32 USB root and run SWDL to write `CLUSTER-DEBUG-<timestamp>/` without modifying `/data/moi3-modcenter`.
+- **`DEBUG_DUMP`**: Place an empty `DEBUG_DUMP` file on a FAT32 USB root and run SWDL to write `CLUSTER-DEBUG-<timestamp>/` without modifying `/data/moi3-modcenter` (includes `carplay_usb_diag.txt` with `dmesg`, USB/Hub, `iAP2d`/`ncm0`, and coredump diagnostics).
 - **`LIVE_DUMP`**: Place an empty `LIVE_DUMP` file on a FAT32 USB root during normal boot to collect two `CLUSTER-LIVE-<timestamp>/` snapshots (at ~35 s and ~105 s), including `--probe` output and raw `eth0` L2 multicast packet captures (`eth0_42800.txt` / `eth0_42800.bin`).
 
 ## Acknowledgements

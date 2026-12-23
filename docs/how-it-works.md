@@ -90,4 +90,16 @@ Instead of attaching 14 separate times (20–45 s), `target_env.py` attaches **o
 
 ---
 
+## 5. Optional RAM-Only Auto Start-Stop Default-OFF (`startstop_off.jar`)
+
+Because tapping the Start-Stop icon on the touchscreen sends an authorized message from the head unit's Java HMI (`de.vw.mib.MIBMain`) rather than requiring diagnostic coding, disabling Auto Start-Stop on boot does **not** need SFD2 unlock or any on-disk `.jar` edits:
+
+1. **Opt-in HotSpot Attach**: If the user copies [`contrib/startstop-off/startstop_off.jar`](../contrib/startstop-off/README.md) into `modcenter/`, `modcenter.py` sends `SIGQUIT` to `MIBMain`, connects to its HotSpot Attach UNIX socket (`/tmp/.java_pid<pid>`), and loads the agent ~20 seconds after HMI startup (skipped if absent or in `safemode`).
+2. **OSGi & `ASLClientAPI` reflection**: The agent resolves `ServiceManager.bundleContext` → `ASLClientAPIRegistry` using pure JDK 8 reflection (`setAccessible(true)` for package-private `*Impl`/`*Bridge` classes) and subscribes to:
+   - `CarEcoViewOptionsAPI` (`updateEA`) to detect when Start-Stop becomes ready (`existent=true`, `available=true`, `restriction=0`) and re-arm across sleep/wake ignition cycles (`true -> false`).
+   - `CarShortcutMenuAPI` (`updateStartStopActivation`) to track current ON/OFF state.
+3. **One-shot per cycle + kill-switch**: Once Start-Stop is ready and ON, it waits 1.5 s and invokes `CarShortcutMenuAPI.requests().requestStartStopActivation(resp, false)`. After confirming OFF, it marks the cycle done (never fighting manual re-enables) and honors `mib3shim.disable` and `safemode`.
+
+---
+
 Back to: **[README](../README.md)** | **[Golf Mk8 Guide](golf-mk8-guide.md)** | **[MIB3-LG-Toolbox Integration](../contrib/mib3-lg-toolbox/README.md)**

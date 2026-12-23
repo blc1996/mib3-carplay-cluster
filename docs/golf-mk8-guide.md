@@ -64,7 +64,12 @@ This repository does **not** redistribute any OEM firmware files, signatures, or
    cp up.sh /path/to/usb/modcenter/
    cp -R bin src /path/to/usb/modcenter/
    ```
-4. Eject the USB drive safely (`sync` first on macOS/Linux).
+4. *(Optional)* To also enable **Auto Start-Stop default-OFF** (opt-in, disabled unless copied; see [`contrib/startstop-off/README.md`](../contrib/startstop-off/README.md)):
+   ```sh
+   cp contrib/startstop-off/startstop_off.jar /path/to/usb/modcenter/
+   ```
+   Removing `startstop_off.jar` from `modcenter/` and re-running SWDL removes it cleanly from the unit.
+5. Eject the USB drive safely (`sync` first on macOS/Linux).
 
 > **Note:** On 2024+ Golf Mk8 firmware, `bridge.py` installs the boot hook into `/lge/app_rw/bt/prework_btapp.sh` (executed as root via `btapp.service`'s `PermissionsStartOnly=yes`). The hook is protected by `|| :` and the 4-boot safe-mode circuit breaker.
 
@@ -118,6 +123,7 @@ On-unit runtime logs (stored in RAM to avoid flash wear):
 - `/dev/shm/pathb_daemon.log`, `/dev/shm/pathb_sender.log`, `/dev/shm/pathb_deliver.log` — supervisor endpoint discovery, RSI handover, and sender frame/loss counters.
 - `/dev/shm/mib3-cluster-mgr/manager.log` — `cluster_manager.py` lifecycle events, safe-mode boot count, and USB kill-switch state.
 - `/data/moi3-modcenter/modcenter.log` — Mod Center daemon log.
+- `/data/moi3-modcenter/agent/startstop.log` — optional Auto Start-Stop agent log (when enabled).
 
 From a root shell, inspect status or bundle logs with:
 ```sh

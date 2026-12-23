@@ -21,6 +21,7 @@
 - **更快、更干净的接管切换**：使用保留渲染表面的 RSI 解绑请求（`POST {"streamParameters":{}}`，失败自动回退 `DELETE`），调试端口 `54321` 关闭时快速退出，并将 **`target_env.py` 合并为单次 `ptrace` 批量注入**（一次附加即可写入全部 14 个参数，稳态 30 fps 零丢帧）。
 - **Shim 崩溃修复与 U 盘急停开关**：修复了 `AirPlayInfoArrayAddScreenDisplay` 中 `CFMutableArrayRef *` 解引用问题和 `dictionary_read_integer` 中 `CFDictionaryGetInt64` 默认参数 bug。默认启用，插上根目录含 **`mib3shim.disable`** 的任意 FAT32 U 盘即可即时关闭。
 - **无 GEM 持久化开机启动**：新增 [`src/control/cluster_manager.py`](src/control/cluster_manager.py)（4 次启动安全模式熔断、PID 变化自动重注、U 盘急停开关）以及开源的 [`contrib/mib3-lg-toolbox/`](contrib/mib3-lg-toolbox/) 集成脚本（`prework_btapp.sh` root 开机 hook）。本仓库不分发任何原厂固件或 SWDL 载荷。
+- **可选自动启停默认关闭（`contrib/startstop-off/`）**：默认不启用（需手动 opt-in）的纯内存 Java 8 Agent，挂载到 `MIBMain` 后在每个点火周期自动关闭一次自动启停（无需 SFD2 解锁、不改磁盘 `.jar`、不抢手动开启、支持 `mib3shim.disable` 急停）。
 
 完整技术差异、安装实拍图与日常使用技巧请见 **[`docs/golf-mk8-guide.zh-CN.md`](docs/golf-mk8-guide.zh-CN.md)**；关于 root 开机 hook、`ptrace` 注入与 GOT/PLT 修补的底层原理请见 **[`docs/how-it-works.zh-CN.md`](docs/how-it-works.zh-CN.md)**。
 
@@ -65,6 +66,7 @@ src/control/           常驻 supervisor、cluster_manager.py、CLI 与 RSI 切�
 src/inject/            针对运行中 carplay 的 ptrace + dlopen 加载器与批量 target_env.py
 contrib/mib3-lg-toolbox/
                        开源的 modcenter.py / bridge.py 集成脚本（MIT）
+contrib/startstop-off/ 可选（默认关闭）的纯内存自动启停默认关闭 Java agent（GPL-3.0-or-later）
 tools/                 分析工具：PES/TS 提取、SPS dump、AU 边界检查与报告
 tests/                 测试台架、单元测试及 H.264 回放样本
 bin/                   测试与 up.sh 校验 MD5 的预编译 aarch64 二进制
@@ -101,6 +103,16 @@ sh /tmp/kit/pathbctl stop       # 停止 supervisor
 
 Golf Mk8（无 GEM / 未解锁 SFD2）的持久化开机自启步骤请见 **[`docs/golf-mk8-guide.zh-CN.md`](docs/golf-mk8-guide.zh-CN.md)**。
 
+### 可选：自动启停默认关闭
+
+此功能**默认不启用**。如需在使用 `MIB3-LG-Toolbox` 安装时启用，可在运行 SWDL 前手动将 `startstop_off.jar` 复制到 FAT32 U 盘的 `modcenter/` 目录：
+
+```sh
+cp contrib/startstop-off/startstop_off.jar /path/to/usb/modcenter/
+```
+
+工作原理、卸载方法与构建步骤请见 [`contrib/startstop-off/README.zh-CN.md`](contrib/startstop-off/README.zh-CN.md)。
+
 ## 日志与诊断
 
 所有运行时日志均位于内存中（无闪存磨损）：
@@ -110,6 +122,7 @@ Golf Mk8（无 GEM / 未解锁 SFD2）的持久化开机自启步骤请见 **[`d
 - `/dev/shm/pathb_daemon.log`、`/dev/shm/pathb_sender.log`、`/dev/shm/pathb_deliver.log` — supervisor 端点探测、RSI 切换及发送端帧率/丢包统计。
 - `/dev/shm/mib3-cluster-mgr/manager.log` — `cluster_manager.py` 生命周期事件、安全模式计数与 U 盘急停状态。
 - `/data/moi3-modcenter/modcenter.log` — Mod Center 守护进程日志（使用 `contrib/mib3-lg-toolbox/` 时）。
+- `/data/moi3-modcenter/agent/startstop.log` — 可选自动启停 Agent 日志（仅在启用 `startstop_off.jar` 时存在）。
 
 快捷状态查看与日志打包：
 
@@ -120,7 +133,7 @@ sh /tmp/kit/pathbctl status
 
 按需启用的 U 盘诊断标记（使用 `contrib/mib3-lg-toolbox/modcenter.py` 安装时可用；无需 SSH 或 GEM，默认不生效）：
 
-- **`DEBUG_DUMP`**：在 FAT32 U 盘根目录放置空文件 `DEBUG_DUMP` 并运行 SWDL，可在不修改 `/data/moi3-modcenter` 的情况下导出 `CLUSTER-DEBUG-<timestamp>/`。
+- **`DEBUG_DUMP`**：在 FAT32 U 盘根目录放置空文件 `DEBUG_DUMP` 并运行 SWDL，可在不修改 `/data/moi3-modcenter` 的情况下导出 `CLUSTER-DEBUG-<timestamp>/`（含 `carplay_usb_diag.txt`，记录 `dmesg`、USB/Hub、`iAP2d`/`ncm0` 与 coredump 诊断信息）。
 - **`LIVE_DUMP`**：在正常启动时插入根目录含空文件 `LIVE_DUMP` 的 FAT32 U 盘，会在约 35 s 与 105 s 时各采集一份 `CLUSTER-LIVE-<timestamp>/` 快照，包含 `--probe` 输出以及原始 `eth0` L2 组播抓包（`eth0_42800.txt` / `eth0_42800.bin`）。
 
 ## 致谢

@@ -709,38 +709,58 @@ def prepare_dirs():
     for n in os.listdir(REQ):
         try:os.unlink(os.path.join(REQ,n))
         except OSError:pass
-def gemfix_attach(who):
-    if os.path.isdir(AGENT_DIR):shutil.rmtree(AGENT_DIR)
-    os.mkdir(AGENT_DIR,0o700);own(AGENT_DIR,who,0o700)
+def ensure_agent_dir(who):
+    if not os.path.isdir(AGENT_DIR):os.mkdir(AGENT_DIR,0o700)
+    own(AGENT_DIR,who,0o700)
     os.chmod(BASE,0o711)
     if who['label']:br.setx(BASE,{b'security.SMACK64':who['label'].encode('ascii')})
+def gemfix_attach(who):
+    ensure_agent_dir(who)
     jar=AGENT_DIR+'/gemfix.jar';shutil.copyfile(BASE+'/gemfix.jar',jar);own(jar,who,0o600)
     log('gemfix attach reply %r'%attach(who,jar,AGENT_DIR,DURATION))
+def startstop_attach(who):
+    if not os.path.isfile(BASE+'/startstop_off.jar'):return
+    ensure_agent_dir(who)
+    jar=AGENT_DIR+'/startstop_off.jar';shutil.copyfile(BASE+'/startstop_off.jar',jar);own(jar,who,0o600)
+    log('startstop_off attach reply %r'%attach(who,jar,AGENT_DIR,0))
 def run():
     log('daemon start %s pid=%d'%(VERSION,os.getpid()))
     try:prepare_dirs()
     except Exception as e:log('dirs: %r'%e)
-    t0=br.mono_ms()/1000.0;who=None;attached=False;counted=False;last_view=0;hmi_seen=None
+    try:
+        if os.path.isdir(AGENT_DIR):shutil.rmtree(AGENT_DIR)
+    except Exception as e:log('agent_dir clean: %r'%e)
+    t0=br.mono_ms()/1000.0;who=None;attached=False;ss_attached=False;counted=False;last_view=0;hmi_seen=None
     live_usb=None;live_seen=0;live_dumps=0;live_last=0
     while True:
         try:
             now=br.mono_ms()/1000.0
             if not attached and now-t0<600:
                 if who is None or not alive(who):
-                    who=find_hmi();hmi_seen=now if who else None
+                    who=find_hmi();hmi_seen=now if who else None;ss_attached=False
                     if who:log('HMI found %r'%who)
-                elif now-hmi_seen>=60:
-                    attached=True
-                    if not counted:counted=True;br.wfile(BASE+'/bootcount','0\n');log('boot OK - boot counter reset')
-                    try:gemfix_attach(who)
-                    except Exception as e:log('gemfix attach FAILED: %r'%e)
-                    if os.path.isfile(BASE+'/offroad_enabled') and not os.path.isfile(BASE+'/safemode'):
-                        try:offroad_attach(who)
-                        except Exception as e:log('offroad attach FAILED: %r'%e)
-                    cc=rdtxt(BASE+'/color.txt').strip()
-                    if cc and cc in COLORS.values() and not os.path.isfile(BASE+'/safemode'):
-                        try:log('color restore %s -> %r'%(cc,color_request(cc)[:200]))
-                        except Exception as e:log('color restore FAILED: %r'%e)
+                else:
+                    if not ss_attached and now-hmi_seen>=20:
+                        ss_attached=True
+                        if os.path.isfile(BASE+'/startstop_off.jar') and not os.path.isfile(BASE+'/safemode'):
+                            try:startstop_attach(who)
+                            except Exception as e:log('startstop_off attach FAILED: %r'%e)
+                    if now-hmi_seen>=60:
+                        attached=True
+                        if not counted:counted=True;br.wfile(BASE+'/bootcount','0\n');log('boot OK - boot counter reset')
+                        try:gemfix_attach(who)
+                        except Exception as e:log('gemfix attach FAILED: %r'%e)
+                        if not ss_attached and os.path.isfile(BASE+'/startstop_off.jar') and not os.path.isfile(BASE+'/safemode'):
+                            ss_attached=True
+                            try:startstop_attach(who)
+                            except Exception as e:log('startstop_off attach FAILED: %r'%e)
+                        if os.path.isfile(BASE+'/offroad_enabled') and not os.path.isfile(BASE+'/safemode'):
+                            try:offroad_attach(who)
+                            except Exception as e:log('offroad attach FAILED: %r'%e)
+                        cc=rdtxt(BASE+'/color.txt').strip()
+                        if cc and cc in COLORS.values() and not os.path.isfile(BASE+'/safemode'):
+                            try:log('color restore %s -> %r'%(cc,color_request(cc)[:200]))
+                            except Exception as e:log('color restore FAILED: %r'%e)
             for n in sorted(os.listdir(REQ)):
                 if n not in ACTIONS:
                     try:os.unlink(os.path.join(REQ,n))
@@ -893,7 +913,7 @@ def debug_dump(usb,prefix='CLUSTER-DEBUG-',write_install_txt=True):
         n=0
         files=[
             BASE+'/modcenter.log',BASE+'/modcenter.log.1',BASE+'/bootcount',BASE+'/safemode',
-            BASE+'/view/status.txt',BASE+'/view/last.txt',BASE+'/agent/gemfix.log',
+            BASE+'/view/status.txt',BASE+'/view/last.txt',BASE+'/agent/gemfix.log',BASE+'/agent/startstop.log',
             '/dev/shm/mib3-cluster-mgr/manager.log','/dev/shm/mib3-cluster-mgr/manager.log.1',
             '/dev/shm/mib3-cluster-mgr/bootcount','/dev/shm/mib3-cluster-mgr/safemode',
             '/dev/shm/mib3-cluster-mgr/enabled','/dev/shm/mib3-cluster-mgr/view/status.txt',
@@ -913,6 +933,8 @@ def debug_dump(usb,prefix='CLUSTER-DEBUG-',write_install_txt=True):
             ('sys_overview.txt',
              'id 2>&1; echo "--- attr ---"; cat /proc/self/attr/current 2>&1; echo ""; '
              'echo "--- uname ---"; uname -a 2>&1; echo "--- uptime ---"; uptime 2>&1; '
+             'echo "--- mem ---"; free -m 2>&1; head -n 5 /proc/meminfo 2>&1; '
+             'echo "--- storage ---"; df -h 2>&1; cat /proc/partitions 2>&1; '
              'echo "--- python/sh ---"; ls -la /usr/bin/python* /bin/sh 2>&1; '
              'echo "--- dirs ---"; ls -la /data/moi3-modcenter /data/moi3-modcenter/bin /data/moi3-modcenter/src/control /tmp/kit /dev/shm /dev/shm/mib3-cluster-mgr 2>&1; '
              'echo "--- pidof ---"; pidof carplay multi-screen-server mib3clusterstream mib3wheel 2>&1; '
@@ -939,6 +961,22 @@ def debug_dump(usb,prefix='CLUSTER-DEBUG-',write_install_txt=True):
              'echo "=== chsmack ==="; '
              'chsmack /lge/app_rw/bt/prework_btapp.sh /data/moi3-modcenter /data/moi3-modcenter/src/control/cluster_manager.py /dev/shm/mib3shim.so /tmp/mib3shim.log 2>&1',
              20),
+            ('carplay_usb_diag.txt',
+             'echo "=== dmesg filtered ==="; '
+             '(dmesg -T 2>/dev/null || dmesg 2>&1) | grep -iE "usb|dwc3|xhci|hub|ncm|gadget|otg|role|vbus|over-current|disconnect|reset|iap|carplay|wlan|wlap|oom|killed|segfault" | tail -n 600 2>&1; '
+             'echo "=== dmesg tail 200 ==="; '
+             '(dmesg -T 2>/dev/null || dmesg 2>&1) | tail -n 200 2>&1; '
+             'echo "=== journal carplay/usb/iap2/wlan ==="; '
+             'journalctl -b --no-pager -n 30000 -o short-monotonic 2>&1 | grep -iE "iap2|mdns|ncm0|usb|dwc3|xhci|hub|gadget|smartlink|wlanmgr|wlap|hostapd|carplay|airplay|role|vbus|disconnect|reset|coredump|segfault|oom" | tail -n 1200 2>&1; '
+             'echo "=== usb sysfs ==="; '
+             'for d in /sys/bus/usb/devices/*; do [ -f "$d/idVendor" ] || continue; echo "$(basename "$d") vid=$(cat "$d/idVendor" 2>/dev/null) pid=$(cat "$d/idProduct" 2>/dev/null) spd=$(cat "$d/speed" 2>/dev/null) pwr=$(cat "$d/bMaxPower" 2>/dev/null) prod=$(cat "$d/product" 2>/dev/null)"; done 2>&1; '
+             'echo "=== ncm0 & wlap ==="; '
+             'ip -s link show dev ncm0 2>&1; ip addr show dev ncm0 2>&1; ip addr show dev wlap 2>&1; ip addr show dev wlap5 2>&1; '
+             'echo "=== coredumps ==="; '
+             'ls -lt /var/lib/nav/coredump/ 2>&1 | head -n 40; '
+             'echo "=== proc etime ==="; '
+             'ps -eo pid,ppid,etime,comm,args 2>&1 | grep -iE "carplay|iap2|mdns|smartlink|wlan|btapp|multi-screen|mib3|modcenter" | grep -v grep 2>&1',
+             25),
             ('cluster_net.txt',
              'ls -la /sys/class/net/ 2>&1; '
              'echo "--- ip -6 addr ---"; ip -6 addr 2>&1; '
@@ -1057,6 +1095,13 @@ def install(usb):
         src=os.path.join(usb,'modcenter')
         for n in ('modcenter.py','bridge.py','gemfix.jar','color.jar','carscan.jar','uiscan.jar','offroad.jar'):
             shutil.copyfile(os.path.join(src,n),BASE+'/.'+n+'.tmp');os.chmod(BASE+'/.'+n+'.tmp',0o600);os.rename(BASE+'/.'+n+'.tmp',BASE+'/'+n)
+        sso=os.path.join(src,'startstop_off.jar')
+        if os.path.isfile(sso) and not os.path.islink(sso):
+            shutil.copyfile(sso,BASE+'/.startstop_off.jar.tmp');os.chmod(BASE+'/.startstop_off.jar.tmp',0o600);os.rename(BASE+'/.startstop_off.jar.tmp',BASE+'/startstop_off.jar')
+            rep.append('startstop_off stored')
+        else:
+            try:os.unlink(BASE+'/startstop_off.jar');rep.append('startstop_off removed')
+            except OSError:pass
         for n in SCRIPTS:
             shutil.copyfile(os.path.join(src,n),BASE+'/.'+n+'.tmp');os.chmod(BASE+'/.'+n+'.tmp',0o755);os.rename(BASE+'/.'+n+'.tmp',BASE+'/'+n)
         up=os.path.join(src,'up.sh')

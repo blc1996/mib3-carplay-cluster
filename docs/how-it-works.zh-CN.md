@@ -90,4 +90,16 @@ flowchart TD
 
 ---
 
+## 5. 可选纯内存自动启停默认关闭（`startstop_off.jar`）
+
+在 Golf Mk8 上点击屏幕的“关闭自动启停”按钮本质上是由车机 Java HMI（`de.vw.mib.MIBMain`）发送的一条正常授权消息，因此不需要解锁 SFD2，也不需要修改磁盘上的原厂 `.jar` 文件：
+
+1. **按需 HotSpot Attach（默认关闭）**：仅当用户显式将 [`contrib/startstop-off/startstop_off.jar`](../contrib/startstop-off/README.zh-CN.md) 复制到 U 盘的 `modcenter/` 目录后，`modcenter.py` 才会在 `MIBMain` 启动约 20 秒时向其发送 `SIGQUIT` 并连接 `/tmp/.java_pid<pid>` 挂载该 Agent（未启用或处于 `safemode` 时直接跳过）。
+2. **OSGi 与 `ASLClientAPI` 反射调用**：Agent 仅用纯 JDK 8 反射（对包级私有的 `*Impl`/`*Bridge` 类调用 `setAccessible(true)`）拿到 `ServiceManager.bundleContext` → `ASLClientAPIRegistry`，并订阅两个接口：
+   - `CarEcoViewOptionsAPI`（`updateEA`）：检测启停功能变为可用（`existent=true`、`available=true`、`restriction=0`），并在熄火休眠（`true -> false`）时重置以应对下次点火。
+   - `CarShortcutMenuAPI`（`updateStartStopActivation`）：跟踪当前开关状态（开启/关闭）。
+3. **每周期只关一次 + 急停保护**：确认就绪且处于开启状态后延迟 1.5 秒调用一次 `CarShortcutMenuAPI.requests().requestStartStopActivation(resp, false)`；确认关闭后标记本周期完成（不会与驾驶员手动重新开启抢控制），并遵守 `mib3shim.disable` 与 `safemode`。
+
+---
+
 返回：**[README](../README.zh-CN.md)** | **[Golf Mk8 适配指南](golf-mk8-guide.zh-CN.md)** | **[MIB3-LG-Toolbox 集成脚本](../contrib/mib3-lg-toolbox/README.zh-CN.md)**
