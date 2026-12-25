@@ -723,6 +723,11 @@ def startstop_attach(who):
     ensure_agent_dir(who)
     jar=AGENT_DIR+'/startstop_off.jar';shutil.copyfile(BASE+'/startstop_off.jar',jar);own(jar,who,0o600)
     log('startstop_off attach reply %r'%attach(who,jar,AGENT_DIR,0))
+def ptt_mode_attach(who):
+    if not os.path.isfile(BASE+'/ptt_mode.jar'):return
+    ensure_agent_dir(who)
+    jar=AGENT_DIR+'/ptt_mode.jar';shutil.copyfile(BASE+'/ptt_mode.jar',jar);own(jar,who,0o600)
+    log('ptt_mode attach reply %r'%attach(who,jar,AGENT_DIR,0))
 def run():
     log('daemon start %s pid=%d'%(VERSION,os.getpid()))
     try:prepare_dirs()
@@ -730,14 +735,14 @@ def run():
     try:
         if os.path.isdir(AGENT_DIR):shutil.rmtree(AGENT_DIR)
     except Exception as e:log('agent_dir clean: %r'%e)
-    t0=br.mono_ms()/1000.0;who=None;attached=False;ss_attached=False;counted=False;last_view=0;hmi_seen=None
+    t0=br.mono_ms()/1000.0;who=None;attached=False;ss_attached=False;ptt_attached=False;counted=False;last_view=0;hmi_seen=None
     live_usb=None;live_seen=0;live_dumps=0;live_last=0
     while True:
         try:
             now=br.mono_ms()/1000.0
             if not attached and now-t0<600:
                 if who is None or not alive(who):
-                    who=find_hmi();hmi_seen=now if who else None;ss_attached=False
+                    who=find_hmi();hmi_seen=now if who else None;ss_attached=False;ptt_attached=False
                     if who:log('HMI found %r'%who)
                 else:
                     if not ss_attached and now-hmi_seen>=20:
@@ -745,6 +750,11 @@ def run():
                         if os.path.isfile(BASE+'/startstop_off.jar') and not os.path.isfile(BASE+'/safemode'):
                             try:startstop_attach(who)
                             except Exception as e:log('startstop_off attach FAILED: %r'%e)
+                    if not ptt_attached and now-hmi_seen>=20:
+                        ptt_attached=True
+                        if os.path.isfile(BASE+'/ptt_mode.jar') and not os.path.isfile(BASE+'/safemode'):
+                            try:ptt_mode_attach(who)
+                            except Exception as e:log('ptt_mode attach FAILED: %r'%e)
                     if now-hmi_seen>=60:
                         attached=True
                         if not counted:counted=True;br.wfile(BASE+'/bootcount','0\n');log('boot OK - boot counter reset')
@@ -754,6 +764,10 @@ def run():
                             ss_attached=True
                             try:startstop_attach(who)
                             except Exception as e:log('startstop_off attach FAILED: %r'%e)
+                        if not ptt_attached and os.path.isfile(BASE+'/ptt_mode.jar') and not os.path.isfile(BASE+'/safemode'):
+                            ptt_attached=True
+                            try:ptt_mode_attach(who)
+                            except Exception as e:log('ptt_mode attach FAILED: %r'%e)
                         if os.path.isfile(BASE+'/offroad_enabled') and not os.path.isfile(BASE+'/safemode'):
                             try:offroad_attach(who)
                             except Exception as e:log('offroad attach FAILED: %r'%e)
@@ -913,7 +927,7 @@ def debug_dump(usb,prefix='CLUSTER-DEBUG-',write_install_txt=True):
         n=0
         files=[
             BASE+'/modcenter.log',BASE+'/modcenter.log.1',BASE+'/bootcount',BASE+'/safemode',
-            BASE+'/view/status.txt',BASE+'/view/last.txt',BASE+'/agent/gemfix.log',BASE+'/agent/startstop.log',
+            BASE+'/view/status.txt',BASE+'/view/last.txt',BASE+'/agent/gemfix.log',BASE+'/agent/startstop.log',BASE+'/agent/ptt_mode.log',
             '/dev/shm/mib3-cluster-mgr/manager.log','/dev/shm/mib3-cluster-mgr/manager.log.1',
             '/dev/shm/mib3-cluster-mgr/bootcount','/dev/shm/mib3-cluster-mgr/safemode',
             '/dev/shm/mib3-cluster-mgr/enabled','/dev/shm/mib3-cluster-mgr/view/status.txt',
@@ -938,7 +952,7 @@ def debug_dump(usb,prefix='CLUSTER-DEBUG-',write_install_txt=True):
              'echo "--- python/sh ---"; ls -la /usr/bin/python* /bin/sh 2>&1; '
              'echo "--- dirs ---"; ls -la /data/moi3-modcenter /data/moi3-modcenter/bin /data/moi3-modcenter/src/control /tmp/kit /dev/shm /dev/shm/mib3-cluster-mgr 2>&1; '
              'echo "--- pidof ---"; pidof carplay multi-screen-server mib3clusterstream mib3wheel 2>&1; '
-             'echo "--- ps ---"; ps -ef 2>&1 | grep -iE "modcenter|cluster|carplay|pathb|mib3|btapp|multi-screen" | grep -v grep 2>&1',
+             'echo "--- ps ---"; ps -ef 2>&1 | grep -iE "modcenter|cluster|carplay|pathb|mib3|btapp|multi-screen|speech|sds" | grep -v grep 2>&1',
              20),
             ('systemd_status.txt',
              'systemctl status moi3-modcenter moi3-cluster-manager btapp.service carplay.service --no-pager -l 2>&1; '
@@ -1099,8 +1113,16 @@ def install(usb):
         if os.path.isfile(sso) and not os.path.islink(sso):
             shutil.copyfile(sso,BASE+'/.startstop_off.jar.tmp');os.chmod(BASE+'/.startstop_off.jar.tmp',0o600);os.rename(BASE+'/.startstop_off.jar.tmp',BASE+'/startstop_off.jar')
             rep.append('startstop_off stored')
+        try:os.unlink(BASE+'/startstop_probe.jar')
+        except OSError:pass
+        try:os.unlink(BASE+'/ptt_probe.jar')
+        except OSError:pass
+        pm=os.path.join(src,'ptt_mode.jar')
+        if os.path.isfile(pm) and not os.path.islink(pm):
+            shutil.copyfile(pm,BASE+'/.ptt_mode.jar.tmp');os.chmod(BASE+'/.ptt_mode.jar.tmp',0o600);os.rename(BASE+'/.ptt_mode.jar.tmp',BASE+'/ptt_mode.jar')
+            rep.append('ptt_mode stored')
         else:
-            try:os.unlink(BASE+'/startstop_off.jar');rep.append('startstop_off removed')
+            try:os.unlink(BASE+'/ptt_mode.jar');rep.append('ptt_mode removed')
             except OSError:pass
         for n in SCRIPTS:
             shutil.copyfile(os.path.join(src,n),BASE+'/.'+n+'.tmp');os.chmod(BASE+'/.'+n+'.tmp',0o755);os.rename(BASE+'/.'+n+'.tmp',BASE+'/'+n)

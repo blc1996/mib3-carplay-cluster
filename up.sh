@@ -29,7 +29,7 @@ set -u
 # ---- the pinned builds (field-verified on the car) -------------------------
 # The shim is the build with the cluster nav-text gate (the address and
 # arrival-time bands) and the tuned safe area; both are field-verified.
-SHIM_PIN=f82c5347dac14e9d6b5c02c66c3694ea
+SHIM_PIN=81f69cd36c0b8d2ff99dcdbcf4df0430
 SENDER_PIN=1afba4cec3b1d72c12bc8409ac336873
 WHEEL_PIN=e689515fc20a701f0e84d62d9dcd6251
 
@@ -135,13 +135,14 @@ knobs() {
        MIB3_SHIM_VA_NOOUTSIDE=1 \
        MIB3_SHIM_VA_INITIAL=2 \
        "MIB3_SHIM_VA0=0,0,1280,480,0,0,1280,480" \
-       "MIB3_SHIM_VA1=0,0,1280,480,0,0,1280,440" \
-       "MIB3_SHIM_VA2=0,0,1280,480,0,10,1280,400" \
-       "MIB3_SHIM_VA3=0,0,1280,480,0,0,1280,360" \
+       "MIB3_SHIM_VA1=0,0,1280,480,320,56,640,336" \
+       "MIB3_SHIM_VA2=0,0,1280,480,416,56,448,336" \
+       "MIB3_SHIM_VA3=0,0,1280,480,440,64,400,320" \
        "MIB3_SHIM_URL=maps:/car/instrumentcluster/map?showETA=no&maneuverLayout=topAligned&showSpeedLimit=no" \
+       MIB3_SHIM_NIGHT=1 \
        MIB3_SHIM_CMDACK=1 >/dev/null 2>&1; then
     printf '%s\n' "$_cp" > /dev/shm/pathb_knobs.pid 2>/dev/null
-    step "knobs: 14 set in one batch on carplay pid $_cp (fps=30, map-only URL, safearea=v2)"
+    step "knobs: 15 set in one batch on carplay pid $_cp (fps=30, night=1, map-only URL, safearea=v2(448x336@416,56))"
   else
     warn "knobs: batch set failed for carplay pid $_cp -- daemon will retry"
   fi

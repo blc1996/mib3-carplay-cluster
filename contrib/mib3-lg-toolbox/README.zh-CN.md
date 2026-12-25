@@ -22,8 +22,8 @@
   ```
 - 新增按需触发的 U 盘诊断导出辅助逻辑（SWDL 阶段的 `DEBUG_DUMP` 以及正常启动阶段的 `LIVE_DUMP`，支持可选的 `eth0` `AF_PACKET` L2 组播头抓包）。只有当你显式在 U 盘根目录放置相应标记文件时才会生效。
 - 修复 `run()` 中的开机时钟跳变 bug：将 `t0`/`now` 从 `time.time()` 改为单调时钟 `br.mono_ms()/1000.0`（`CLOCK_MONOTONIC`），防止 CAN/GPS 校时跳变导致跳过 `bootcount` 清零与 agent 挂载。
-- 新增可选 `startstop_off.jar` 的声明式启用/卸载支持（U 盘上有则原子安装到 `/data/moi3-modcenter/startstop_off.jar`，无则自动移除；启用且未进入安全模式时约在 `MIBMain` 启动 20 s 后挂载）。
-- 扩展 `debug_dump()`：在 `sys_overview.txt` 中增加内存/eMMC 信息，收集 `startstop.log`，并新增 `carplay_usb_diag.txt`（`dmesg`、USB/Hub、`iAP2d`/`ncm0`、`wlap` 与 coredump 诊断）。
+- 新增可选 `startstop_off.jar` 与 `ptt_mode.jar` 的声明式启用/卸载支持（U 盘上有则原子安装到 `/data/moi3-modcenter/`，无则自动移除；启用且未进入安全模式时约在 `MIBMain` 启动 20 s 后挂载）。
+- 扩展 `debug_dump()`：在 `sys_overview.txt` 中增加内存/eMMC 信息，收集 `startstop.log` 与 `ptt_mode.log`，并新增 `carplay_usb_diag.txt`（`dmesg`、USB/Hub、`iAP2d`/`ncm0`、`wlap` 与 coredump 诊断）。
 
 ## 使用方法
 
@@ -42,8 +42,12 @@
    ```sh
    cp contrib/startstop-off/startstop_off.jar /path/to/usb/modcenter/
    ```
-5. 按照 [docs/golf-mk8-guide.zh-CN.md](../../docs/golf-mk8-guide.zh-CN.md) 中的分步安装指南完成操作。
-6. 如需了解开机 hook 如何获取 root 权限并与 `ptrace` 注入衔接，请参阅 [docs/how-it-works.zh-CN.md](../../docs/how-it-works.zh-CN.md)。
+5. *（可选）* 如需同时启用方向盘语音键短按切驾驶模式（保留长按 Siri），复制 `ptt_mode.jar` 到 U 盘的 `modcenter/` 目录（详见 [contrib/ptt-mode/README.zh-CN.md](../ptt-mode/README.zh-CN.md)）：
+   ```sh
+   cp contrib/ptt-mode/ptt_mode.jar /path/to/usb/modcenter/
+   ```
+6. 按照 [docs/golf-mk8-guide.zh-CN.md](../../docs/golf-mk8-guide.zh-CN.md) 中的分步安装指南完成操作。
+7. 如需了解开机 hook 如何获取 root 权限并与 `ptrace` 注入衔接，请参阅 [docs/how-it-works.zh-CN.md](../../docs/how-it-works.zh-CN.md)。
 
 ## 许可证与署名
 

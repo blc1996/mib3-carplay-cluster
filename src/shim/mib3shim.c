@@ -1350,15 +1350,26 @@ static int complete_info_dictionary(mutableCoreFoundationDictionary infoDictiona
     if (mainDisplay) nightModeValue = dictionary_get_integer(mainDisplay, keys.nightMode, 0);
     if (mainDisplay && read_flag_setting("MIB3_SHIM_MAINMOD", 1))
         complete_display_entry(mainDisplay, 0, nightModeValue);
-    complete_display_entry(clusterDisplay, 1, nightModeValue);
 
-    /* night mode is FOLLOW, never enforce: copy the car's own value object */
-    {
-        coreFoundationObject carNightValue =
-            mainDisplay ? (coreFoundationObject)dictionary_get(mainDisplay, keys.nightMode) : 0;
-        if (carNightValue && dictionary_set) {
-            dictionary_set(clusterDisplay, keys.nightMode, carNightValue);
-            log_message("info", "cluster night mode mirrored from the main display");
+    if (getenv("MIB3_SHIM_NIGHT") && read_flag_setting("MIB3_SHIM_NIGHT", 0)) {
+        complete_display_entry(clusterDisplay, 1, 1);
+        if (boolean_true_variable && dictionary_set) {
+            dictionary_set(clusterDisplay, keys.nightMode, *(void **)boolean_true_variable);
+        } else {
+            dictionary_put_integer(clusterDisplay, "nightMode", 1);
+        }
+        log_message("info", "cluster night mode forced ON (MIB3_SHIM_NIGHT=1)");
+    } else {
+        complete_display_entry(clusterDisplay, 1, nightModeValue);
+
+        /* night mode is FOLLOW, never enforce: copy the car's own value object */
+        {
+            coreFoundationObject carNightValue =
+                mainDisplay ? (coreFoundationObject)dictionary_get(mainDisplay, keys.nightMode) : 0;
+            if (carNightValue && dictionary_set) {
+                dictionary_set(clusterDisplay, keys.nightMode, carNightValue);
+                log_message("info", "cluster night mode mirrored from the main display");
+            }
         }
     }
 
@@ -1608,21 +1619,29 @@ static void command_request_keyframe(void *session, const char *reason)
 static void command_set_night_mode(void *session)
 {
     mutableCoreFoundationDictionary parameters;
-    signedWord nightModeValue;
 
-    /* nothing is sent unless the debug override exists: the phone decides */
+    /* per-cluster dark mode only; never send global setNightMode */
     if (!read_flag_setting("MIB3_SHIM_CMDS", 1) || !session) return;
-    if (!getenv("MIB3_SHIM_NIGHT")) return;
+    if (!getenv("MIB3_SHIM_NIGHT") || !read_flag_setting("MIB3_SHIM_NIGHT", 0)) return;
     if (!cluster_display_identifier[0]) return;
 
     parameters = make_parameters_with_display_identifier();
-    if (!parameters) return;
-    nightModeValue = dictionary_read_integer(
-        (coreFoundationDictionary)current_command_session, "nightMode", 0);
-    dictionary_put_integer(parameters, "nightMode", nightModeValue ? 1 : 0);
-    log_number("commands", "set night mode result",
-               (word64)(word32)send_command(session, "setNightMode", parameters), 0);
-    if (release_object) release_object(parameters);
+    if (parameters) {
+        dictionary_put_integer(parameters, "appearanceMode", 1);
+        dictionary_put_integer(parameters, "appearanceSetting", 0);
+        log_number("commands", "cluster dark map result",
+                   (word64)(word32)send_command(session, "mapAppearanceUpdate", parameters), 0);
+        if (release_object) release_object(parameters);
+    }
+
+    parameters = make_parameters_with_display_identifier();
+    if (parameters) {
+        dictionary_put_integer(parameters, "appearanceMode", 1);
+        dictionary_put_integer(parameters, "appearanceSetting", 0);
+        log_number("commands", "cluster dark ui result",
+                   (word64)(word32)send_command(session, "uiAppearanceUpdate", parameters), 0);
+        if (release_object) release_object(parameters);
+    }
 }
 
 static void command_switch_view_area(void *session, int areaIndex, const char *reason)
@@ -2424,6 +2443,7 @@ static int wait_for_frame_or_run_pump(int descriptor, void *session, int waitMil
     if (delayed_activation_milliseconds && monotonic_milliseconds() >= delayed_activation_milliseconds) {
         delayed_activation_milliseconds = 0;
         command_show_scene(session, "delayed activation");
+        command_set_night_mode(session);
     }
     if (last_recovery_point_milliseconds) {
         int interval = (int)read_number_setting("MIB3_SHIM_IDR_MS", 500);

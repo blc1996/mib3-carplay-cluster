@@ -22,8 +22,8 @@ These two Python 2.7 scripts are adapted from **[bolo9823/MIB3-LG-Toolbox](https
   ```
 - Added optional USB-triggered diagnostic dump helpers (`DEBUG_DUMP` during SWDL and `LIVE_DUMP` during normal boot, including optional `AF_PACKET` L2 header capture on `eth0` for cluster multicast debugging). Both are completely inactive unless you explicitly place those marker files on a USB stick.
 - Fixed the boot-time wall-clock jump bug in `run()` by switching `t0`/`now` from `time.time()` to `br.mono_ms()/1000.0` (`CLOCK_MONOTONIC`), so CAN/GPS time sync jumps during boot never skip `bootcount` reset or agent attach.
-- Added declarative opt-in/opt-out support for optional `startstop_off.jar` (copied to `/data/moi3-modcenter/startstop_off.jar` if present on USB, removed if absent; attached ~20 s after `MIBMain` starts when enabled and not in safe mode).
-- Extended `debug_dump()` with RAM/eMMC info in `sys_overview.txt`, `startstop.log`, and `carplay_usb_diag.txt` (`dmesg`, USB/Hub, `iAP2d`/`ncm0`, `wlap`, and coredump diagnostics).
+- Added declarative opt-in/opt-out support for optional `startstop_off.jar` and `ptt_mode.jar` (each copied to `/data/moi3-modcenter/` if present on USB, removed if absent; attached ~20 s after `MIBMain` starts when enabled and not in safe mode).
+- Extended `debug_dump()` with RAM/eMMC info in `sys_overview.txt`, `startstop.log`, `ptt_mode.log`, and `carplay_usb_diag.txt` (`dmesg`, USB/Hub, `iAP2d`/`ncm0`, `wlap`, and coredump diagnostics).
 
 ## Usage
 
@@ -42,8 +42,12 @@ These two Python 2.7 scripts are adapted from **[bolo9823/MIB3-LG-Toolbox](https
    ```sh
    cp contrib/startstop-off/startstop_off.jar /path/to/usb/modcenter/
    ```
-5. Follow the step-by-step installation guide in [docs/golf-mk8-guide.md](../../docs/golf-mk8-guide.md).
-6. To understand how the boot hook acquires root privileges and feeds into `ptrace` injection, see [docs/how-it-works.md](../../docs/how-it-works.md).
+5. *(Optional)* To also remap short-press steering-wheel Voice (PTT) to cycle Driving Modes (while keeping long-press Siri), copy `ptt_mode.jar` into `modcenter/` on the USB drive (see [contrib/ptt-mode/README.md](../ptt-mode/README.md)):
+   ```sh
+   cp contrib/ptt-mode/ptt_mode.jar /path/to/usb/modcenter/
+   ```
+6. Follow the step-by-step installation guide in [docs/golf-mk8-guide.md](../../docs/golf-mk8-guide.md).
+7. To understand how the boot hook acquires root privileges and feeds into `ptrace` injection, see [docs/how-it-works.md](../../docs/how-it-works.md).
 
 ## License & Attribution
 

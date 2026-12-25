@@ -24,6 +24,8 @@ Key additions over upstream [`aslaniar/mib3-carplay-cluster`](https://github.com
 - **Shim crash fixes & USB kill-switch**: Fixed `CFMutableArrayRef *` dereference in `AirPlayInfoArrayAddScreenDisplay` and `CFDictionaryGetInt64` default-arg bug in `dictionary_read_integer`. Enabled by default with **opt-out `mib3shim.disable`** on any FAT32 USB drive.
 - **Persistent startup without GEM**: Added [`src/control/cluster_manager.py`](src/control/cluster_manager.py) (safe-mode circuit breaker, PID-change auto-reinject, USB kill-switch) and open-source [`contrib/mib3-lg-toolbox/`](contrib/mib3-lg-toolbox/) integration scripts (`prework_btapp.sh` root boot hook). No OEM firmware/SWDL payloads are redistributed.
 - **Optional Auto Start-Stop default-OFF (`contrib/startstop-off/`)**: Opt-in, RAM-only Java 8 agent for `MIBMain` that disables Start-Stop once per ignition cycle (no SFD2 unlock, no disk `.jar` patching, does not fight manual ON, honors `mib3shim.disable`). Off unless you explicitly copy `startstop_off.jar` onto your USB drive.
+- **Tuned Golf Mk8 safe area & cluster Always-Dark mode (`MIB3_SHIM_NIGHT=1`)**: `VA2 = 416,56,448,336` clears both circular Digital Cockpit Pro gauges and top/bottom bars in Overview mode while preserving `classification=2`. `MIB3_SHIM_NIGHT=1` keeps the cluster map in dark mode independently of the center screen (also fixing an upstream `command_set_night_mode()` crash bug).
+- **Optional Steering-Wheel Voice Button (PTT) → Cycle Driving Mode (`contrib/ptt-mode/`)**: Opt-in, RAM-only Java 8 agent that remaps short-press Voice to cycle Driving Modes (`Comfort → Sport → Custom → Eco → Comfort`) without triggering native VW voice, while keeping long-press CarPlay Siri intact. Off unless you explicitly copy `ptt_mode.jar` onto your USB drive.
 
 See **[`docs/golf-mk8-guide.md`](docs/golf-mk8-guide.md)** for the full technical breakdown, installation screenshots, and usage tips, and **[`docs/how-it-works.md`](docs/how-it-works.md)** for how the root boot hook, `ptrace` injection, and GOT/PLT patching work.
 
@@ -72,6 +74,7 @@ src/inject/            ptrace + dlopen loader and batched target_env.py for live
 contrib/mib3-lg-toolbox/
                        open-source modcenter.py / bridge.py integration scripts (MIT)
 contrib/startstop-off/ optional opt-in RAM-only Auto Start-Stop default-OFF Java agent (GPL-3.0-or-later)
+contrib/ptt-mode/      optional opt-in RAM-only steering-wheel PTT → Driving Mode Java agent (GPL-3.0-or-later)
 tools/                 analysis: PES/TS extraction, SPS dump, AU boundary checks, reports
 tests/                 the benches, unit tests, and H.264 fixture they replay
 bin/                   the pinned aarch64 builds the tests and up.sh expect
@@ -120,6 +123,16 @@ cp contrib/startstop-off/startstop_off.jar /path/to/usb/modcenter/
 
 See [`contrib/startstop-off/README.md`](contrib/startstop-off/README.md) for how it works, how to remove it, and build instructions.
 
+### Optional: Steering-Wheel Voice Button → Driving Mode Cycle
+
+This feature is **disabled by default**. To opt in when installing via `MIB3-LG-Toolbox`, copy `ptt_mode.jar` into `modcenter/` on your FAT32 USB drive before running SWDL:
+
+```sh
+cp contrib/ptt-mode/ptt_mode.jar /path/to/usb/modcenter/
+```
+
+See [`contrib/ptt-mode/README.md`](contrib/ptt-mode/README.md) for exact press behavior, how to remove it, and build instructions.
+
 ## Logging & Diagnostics
 
 All runtime logs live in RAM (no flash wear):
@@ -130,6 +143,7 @@ All runtime logs live in RAM (no flash wear):
 - `/dev/shm/mib3-cluster-mgr/manager.log` — `cluster_manager.py` lifecycle events, safe-mode boot count, and USB kill-switch state.
 - `/data/moi3-modcenter/modcenter.log` — Mod Center daemon log (when using `contrib/mib3-lg-toolbox/`).
 - `/data/moi3-modcenter/agent/startstop.log` — optional Auto Start-Stop agent log (only when `startstop_off.jar` is enabled).
+- `/data/moi3-modcenter/agent/ptt_mode.log` — optional PTT → Driving Mode agent log (only when `ptt_mode.jar` is enabled).
 
 Quick CLI inspection and bundling:
 

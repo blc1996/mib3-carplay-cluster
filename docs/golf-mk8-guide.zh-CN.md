@@ -40,7 +40,8 @@
 | **RTP 与 TS 时钟** | 90 kHz RTP 时间戳；接管时重新起算 `seq`/`PTS` | **1 kHz 单调毫秒 RTP 时间戳**，每个 IDR 前插入 PAT+PMT+PCR，并预继承原厂 `seq` 与 `PCR`/`PTS`（`--seed-seq` / `--seed-pts`） | 与原厂 `TransportStream::process` 线格式一致，避免接管时出现时钟跳变。 |
 | **RSI 切换与 Oracle 探测** | `DELETE` 导航 surface；对关闭的 `54321` 端口最多等待 6 s | 使用 `POST /displaymanagement/renderingSurfaces/<id> {"streamParameters":{}}`（保留 `navi-kombi-renderingsurface`，自动回退 `DELETE`）；`54321` 关闭时快速退出 | 交回原厂地图更平滑，接管总耗时更快（从 7.5 s+ 缩短到 ~4 s）。 |
 | **Shim Session 偏移** | 硬编码 `MU0883` 的 `pairVerifySession`（`0x478`）与 `aesKey`（`0x268`） | **运行时动态捕获**（`src/shim/mib3shim.c` 的 `discover_session_security_offsets()`）：扫描 `AirPlayReceiverSessionSetHomeKitSecurityContext` 与 `AirPlayReceiverSessionSetSecurityInfo` 的实时 AArch64 指令（仅作 fallback 保留 `0x478` / `0x268`） | 自动适配不同 MIB3 固件版本（如 `0883` vs `1990`）的 `AirPlayReceiverSession` 结构体布局差异，无需手动逆向或重新编译。 |
-| **Shim 稳定性** | 将 `displayList` 当作 `CFArrayRef`；把非零默认值当 `OSStatus *` 传给 `CFDictionaryGetInt64` | 解引用 `CFMutableArrayRef *inArray`；调用 `CFDictionaryGetInt64` 前先检查 key 是否存在 | 修复 2024 款固件连接 CarPlay 后立即崩溃/断连的问题。 |
+| **Shim 稳定性** | 将 `displayList` 当作 `CFArrayRef`；把非零默认值当 `OSStatus *` 传给 `CFDictionaryGetInt64`；`command_set_night_mode()` 传错会话指针 | 解引用 `CFMutableArrayRef *inArray`；调用 `CFDictionaryGetInt64` 前先检查 key 是否存在；修复 `command_set_night_mode()` 参数 | 修复 2024 款固件连接 CarPlay 后立即崩溃/断连的问题，并让独立仪表夜间模式稳定可用。 |
+| **安全区与夜间模式** | 宽安全区 `0,10,1280,400`；仪表日夜严格跟随车灯总线 | 调优安全区 **`VA2 = 416,56,448,336`**（`classification=2`）+ 独立 **`MIB3_SHIM_NIGHT=1`** 仪表始终深色 | 全局路线视图下完整避开 Digital Cockpit Pro 左右双圆盘与上下栏；白天仪表也可保持深色地图且不影响中控屏。 |
 | **Shim 环境变量注入** | 串行执行 14 次 `target_env.py` `ptrace` 附加（耗时 20–45 s） | `target_env.py` **单次批量 `ptrace` 附加** + `/dev/shm/pathb_knobs.pid` 去重 | 消除 `up.sh` 45 s 超时以及无线 CarPlay 抢跑导致的 `fps=15` 和 `601×297` 左半屏 `safeArea` 回退。 |
 | **U 盘功能开关** | Opt-in（需存在 `mib3shim.enable`） | **默认启用；通过 `mib3shim.disable` 关闭**（`mib3shim.so` 与 `cluster_manager.py` 双重检查） | 日常使用无需插 U 盘，同时保留即时物理急停开关。 |
 | **持久化与安全性** | 每次启动手动运行 `sh up.sh` | `src/control/cluster_manager.py` + `contrib/mib3-lg-toolbox/`（通过 `prework_btapp.sh` root hook） | 每次启动自动拉起，附带 4 次启动安全模式熔断与 PID 变化自动重注；原厂 CarPlay 与导航二进制完全不动（纯 RAM 运行）。 |
@@ -69,7 +70,12 @@
    cp contrib/startstop-off/startstop_off.jar /path/to/usb/modcenter/
    ```
    以后如需关闭，从 U 盘 `modcenter/` 中删除 `startstop_off.jar` 并重新运行一次 SWDL 即可彻底移除。
-5. 安全弹出 U 盘（macOS/Linux 先执行 `sync`）。
+5. *（可选）* 如需同时启用**方向盘语音键短按切驾驶模式**（默认不启用，保留长按 Siri，详见 [`contrib/ptt-mode/README.zh-CN.md`](../contrib/ptt-mode/README.zh-CN.md)）：
+   ```sh
+   cp contrib/ptt-mode/ptt_mode.jar /path/to/usb/modcenter/
+   ```
+   以后如需关闭，从 U 盘 `modcenter/` 中删除 `ptt_mode.jar` 并重新运行一次 SWDL 即可彻底移除。
+6. 安全弹出 U 盘（macOS/Linux 先执行 `sync`）。
 
 > **说明：** 在 2024+ Golf Mk8 固件上，`bridge.py` 会将开机 hook 写入 `/lge/app_rw/bt/prework_btapp.sh`（借助 `btapp.service` 的 `PermissionsStartOnly=yes` 以 root 身份执行）。该 hook 受 `|| :` 和 4 次启动安全模式熔断保护。
 
@@ -100,19 +106,19 @@
 - `cluster_manager.py` 与 `mib3shim.so` 都会检测 `/tmp/USB/PORT{1..8}/PART1/mib3shim.disable`：supervisor 会把仪表交回原厂地图并停止运行，shim 则把所有 CarPlay 调用原样透传。
 
 ### 日间 / 夜间模式
-- 在中控屏 CarPlay 的 **设置 → 外观 → 自动** 中设为自动，使中控屏与仪表盘同步跟随车灯与光线传感器切换。
-- 如果中控屏手动设为 *始终深色*，白天车辆总线仍上报日间状态，仪表地图可能会保持浅色模式。
+- `up.sh` 与 `src/control/pathb_daemon.sh` 默认设置 **`MIB3_SHIM_NIGHT=1`**，仅将**仪表盘 CarPlay 地图**强制为深色模式（在 `/info` 中上报 `nightMode=true` 并发送按仪表 UUID 定向的 `mapAppearanceUpdate`/`uiAppearanceUpdate`），完全不影响中控屏自身的日夜外观设置。
+- 如需让仪表盘跟随车灯与光线传感器切换，将其改为 `MIB3_SHIM_NIGHT=0`（并在中控屏 CarPlay **设置 → 外观 → 自动** 中设为自动）。
 
 ### 转向导航 vs 全局路线（iOS 17.4+）
 - Apple Maps 没有提供通过 URL 参数强制锁定仪表为 *车头朝上（Heading-Up）* 的选项。
 - 在 **iOS 17.4+** 上，在 Apple Maps 中开始导航后，点击中控屏右上角的**双屏切换按钮**，即可把 *3D 车头朝上逐向导航* 切到仪表盘、*全局路线总览* 留到中控屏。
 
 ### 纯地图模式 vs 顶部转向横幅
-`up.sh` 与 `src/control/pathb_daemon.sh` 默认使用纯地图模式（`MIB3_SHIM_FPS=30`，`VA2 = 0,0,1280,480,0,10,1280,400`）：
+`up.sh` 与 `src/control/pathb_daemon.sh` 默认使用纯地图模式（`MIB3_SHIM_FPS=30`，`MIB3_SHIM_NIGHT=1`，`VA2 = 0,0,1280,480,416,56,448,336`）：
 ```text
 maps:/car/instrumentcluster/map?showETA=no&maneuverLayout=topAligned&showSpeedLimit=no
 ```
-> **说明：** 稳态 `30 fps` 远低于发送端的 `2000 B/ms` 速率上限，可将 `drop` 保持为 `0`、延迟稳定在 `~400–470 ms`，避免 `60 fps` 突发码率导致的丢帧卡顿。
+> **说明：** 在 `1280×480` 的 Digital Cockpit Pro 上，`416,56,448,336` 在全局路线视图下可完整避开左右双圆盘与上下栏，同时宽度 `>= 442 px` 保持 `classification=2`。稳态 `30 fps` 远低于发送端的 `2000 B/ms` 速率上限，可将 `drop` 保持为 `0`、延迟稳定在 `~400–470 ms`，避免 `60 fps` 突发码率导致的丢帧卡顿。
 如需启用 Apple Maps 顶部转向横幅，去掉 `MIB3_SHIM_URL` 中的 `/map` 即可（例如 `maps:/car/instrumentcluster?showETA=no&maneuverLayout=topAligned&showSpeedLimit=no`）。也可按需切换 `showETA=yes` 与 `showSpeedLimit=yes`。
 
 ### 日志与诊断
@@ -124,6 +130,7 @@ maps:/car/instrumentcluster/map?showETA=no&maneuverLayout=topAligned&showSpeedLi
 - `/dev/shm/mib3-cluster-mgr/manager.log` — `cluster_manager.py` 生命周期事件、安全模式计数与 U 盘急停状态。
 - `/data/moi3-modcenter/modcenter.log` — Mod Center 守护进程日志。
 - `/data/moi3-modcenter/agent/startstop.log` — 可选自动启停 Agent 日志（仅启用时生成）。
+- `/data/moi3-modcenter/agent/ptt_mode.log` — 可选方向盘语音键切驾驶模式 Agent 日志（仅启用时生成）。
 
 在 root shell 下查看状态或打包日志：
 ```sh
@@ -142,7 +149,7 @@ sh /tmp/kit/pathbctl status
 `bin/mib3shim.so` 与 `bin/mib3clusterstream` 均可使用 LLVM `clang` + `lld` 在 macOS 或 Linux 上交叉编译（无固件 rootfs 时会自动生成 `GLIBC_2.17` 链接桩）：
 
 ```sh
-sh src/shim/build.sh     # -> bin/mib3shim.so      (MD5 f82c5347dac14e9d6b5c02c66c3694ea)
+sh src/shim/build.sh     # -> bin/mib3shim.so      (MD5 81f69cd36c0b8d2ff99dcdbcf4df0430)
 sh tools/build.sh        # -> bin/mib3clusterstream (MD5 1afba4cec3b1d72c12bc8409ac336873)
 ```
 

@@ -40,7 +40,8 @@ Upstream `mib3-carplay-cluster` was developed on MQB Classic (Passat/Arteon `R88
 | **RTP & TS Clocking** | 90 kHz RTP timestamp; fresh `seq`/`PTS` on takeover | **1 kHz monotonic ms RTP timestamp**, PAT+PMT+PCR on every IDR, plus pre-park OEM `seq` & `PCR`/`PTS` seeding (`--seed-seq` / `--seed-pts`) | Matches OEM `TransportStream::process` wire format and avoids clock discontinuity on takeover. |
 | **RSI Handover & Oracle** | `DELETE` nav surface; waited up to 6 s on closed port `54321` | `POST /displaymanagement/renderingSurfaces/<id> {"streamParameters":{}}` (preserving `navi-kombi-renderingsurface`, auto-falling back to `DELETE`); fast exit when port `54321` is closed | Cleaner handover back to OEM maps and faster takeover (~4 s total instead of 7.5 s+). |
 | **Shim Session Offsets** | Hardcoded `pairVerifySession` (`0x478`) and `aesKey` (`0x268`) offsets from `MU0883` | **Dynamic runtime capture** (`discover_session_security_offsets()` in `src/shim/mib3shim.c`) inspecting live AArch64 instructions of `AirPlayReceiverSessionSetHomeKitSecurityContext` and `AirPlayReceiverSessionSetSecurityInfo` (keeping `0x478` / `0x268` only as fallbacks) | Automatically adapts to `AirPlayReceiverSession` struct layout differences across MIB3 firmware trains (e.g., `0883` vs `1990`) without manual disassembly or recompiling. |
-| **Shim Stability** | `displayList` treated as `CFArrayRef`; nonzero default passed as `OSStatus *` to `CFDictionaryGetInt64` | Dereference `CFMutableArrayRef *inArray`; check key existence before `CFDictionaryGetInt64` | Prevented immediate CarPlay disconnect/crash upon connecting on 2024 firmware. |
+| **Shim Stability** | `displayList` treated as `CFArrayRef`; nonzero default passed as `OSStatus *` to `CFDictionaryGetInt64`; `command_set_night_mode()` passed wrong session pointer | Dereference `CFMutableArrayRef *inArray`; check key existence before `CFDictionaryGetInt64`; fix `command_set_night_mode()` session arg | Prevented immediate CarPlay disconnect/crash on 2024 firmware and enabled crash-free per-cluster night mode. |
+| **Safe Area & Night Mode** | Wide `0,10,1280,400` box; cluster appearance tied strictly to headlight bus state | Tuned **`VA2 = 416,56,448,336`** (`classification=2`) + **`MIB3_SHIM_NIGHT=1`** per-cluster Always-Dark override | Clears both circular Digital Cockpit Pro gauges and top/bottom bars in Overview mode, and keeps the cluster map dark in daylight without changing the center screen. |
 | **Shim Env Injection** | 14 sequential `target_env.py` `ptrace` attaches (20–45 s) | **Single batched `ptrace` attach** in `target_env.py` + `/dev/shm/pathb_knobs.pid` deduplication | Eliminated `up.sh` 45 s timeouts and the wireless CarPlay race that caused stale `fps=15` and fallback `601×297` left-half `safeArea`. |
 | **USB Feature Flag** | Opt-in (`mib3shim.enable` required) | **Enabled by default; opt-out via `mib3shim.disable`** (enforced in both `mib3shim.so` and `cluster_manager.py`) | Allows unplugging the USB stick for daily use while keeping an instant hardware kill-switch. |
 | **Persistence & Safety** | Manual `sh up.sh` per boot | `src/control/cluster_manager.py` + `contrib/mib3-lg-toolbox/` (via `prework_btapp.sh` root hook) | Automatic startup on every boot with a 4-boot safe-mode circuit breaker and PID-change auto-reinject. OEM CarPlay/nav binaries remain completely untouched (RAM-only). |
@@ -69,7 +70,12 @@ This repository does **not** redistribute any OEM firmware files, signatures, or
    cp contrib/startstop-off/startstop_off.jar /path/to/usb/modcenter/
    ```
    Removing `startstop_off.jar` from `modcenter/` and re-running SWDL removes it cleanly from the unit.
-5. Eject the USB drive safely (`sync` first on macOS/Linux).
+5. *(Optional)* To also remap **short-press Steering-Wheel Voice (PTT) → Cycle Driving Mode** (opt-in, preserves long-press Siri; see [`contrib/ptt-mode/README.md`](../contrib/ptt-mode/README.md)):
+   ```sh
+   cp contrib/ptt-mode/ptt_mode.jar /path/to/usb/modcenter/
+   ```
+   Removing `ptt_mode.jar` from `modcenter/` and re-running SWDL removes it cleanly from the unit.
+6. Eject the USB drive safely (`sync` first on macOS/Linux).
 
 > **Note:** On 2024+ Golf Mk8 firmware, `bridge.py` installs the boot hook into `/lge/app_rw/bt/prework_btapp.sh` (executed as root via `btapp.service`'s `PermissionsStartOnly=yes`). The hook is protected by `|| :` and the 4-boot safe-mode circuit breaker.
 
@@ -100,19 +106,19 @@ This repository does **not** redistribute any OEM firmware files, signatures, or
 - Both `cluster_manager.py` and `mib3shim.so` detect `/tmp/USB/PORT{1..8}/PART1/mib3shim.disable`: the supervisor releases the cluster back to the OEM map and stops, and the shim passes all CarPlay calls through untouched.
 
 ### Day / Night Mode
-- Set CarPlay **Settings → Appearance → Automatic** on the main screen so both the main screen and the cluster follow the car's headlights and ambient light sensor.
-- If the main screen is set to *Always Dark*, the cluster map may stay in light mode during daylight because the car still signals daytime over the bus.
+- By default, `up.sh` and `src/control/pathb_daemon.sh` set **`MIB3_SHIM_NIGHT=1`**, forcing the **instrument cluster CarPlay map** into dark mode (`nightMode=true` in `/info` plus per-cluster `mapAppearanceUpdate`/`uiAppearanceUpdate`) independently of the center screen's appearance setting.
+- To make the cluster follow the car's headlights and ambient light sensor instead, set `MIB3_SHIM_NIGHT=0` (and keep CarPlay **Settings → Appearance → Automatic** on the main screen).
 
 ### Turn-by-Turn vs Route Overview (iOS 17.4+)
 - Apple Maps does not expose a head-unit URL parameter to lock the cluster to *Heading-Up*.
 - On **iOS 17.4+**, start a route in Apple Maps and tap the **display-swap button in the upper-right corner** on the center screen to swap *3D Heading-Up Turn-by-Turn* onto the instrument cluster and *Route Overview* onto the center screen.
 
 ### Map-Only vs Maneuver Banner
-By default, `up.sh` and `src/control/pathb_daemon.sh` use map-only mode (`MIB3_SHIM_FPS=30`, `VA2 = 0,0,1280,480,0,10,1280,400`):
+By default, `up.sh` and `src/control/pathb_daemon.sh` use map-only mode (`MIB3_SHIM_FPS=30`, `MIB3_SHIM_NIGHT=1`, `VA2 = 0,0,1280,480,416,56,448,336`):
 ```text
 maps:/car/instrumentcluster/map?showETA=no&maneuverLayout=topAligned&showSpeedLimit=no
 ```
-> **Note:** Steady `30 fps` stays well below the sender's `2000 B/ms` wire-rate ceiling, keeping `drop=0` and latency flat (`~400–470 ms`) instead of stuttering under `60 fps` bursts.
+> **Note:** On the `1280×480` Digital Cockpit Pro, `416,56,448,336` clears both circular gauges and the top/bottom bars in Overview mode while staying `>= 442 px` wide to preserve `classification=2`. Steady `30 fps` stays well below the sender's `2000 B/ms` wire-rate ceiling, keeping `drop=0` and latency flat (`~400–470 ms`) instead of stuttering under `60 fps` bursts.
 To enable the Apple Maps top maneuver banner instead, remove `/map` from `MIB3_SHIM_URL` (e.g., `maps:/car/instrumentcluster?showETA=no&maneuverLayout=topAligned&showSpeedLimit=no`). You can also toggle `showETA=yes` and `showSpeedLimit=yes`.
 
 ### Logging & Diagnostics
@@ -124,6 +130,7 @@ On-unit runtime logs (stored in RAM to avoid flash wear):
 - `/dev/shm/mib3-cluster-mgr/manager.log` — `cluster_manager.py` lifecycle events, safe-mode boot count, and USB kill-switch state.
 - `/data/moi3-modcenter/modcenter.log` — Mod Center daemon log.
 - `/data/moi3-modcenter/agent/startstop.log` — optional Auto Start-Stop agent log (when enabled).
+- `/data/moi3-modcenter/agent/ptt_mode.log` — optional PTT → Driving Mode agent log (when enabled).
 
 From a root shell, inspect status or bundle logs with:
 ```sh
@@ -142,7 +149,7 @@ Opt-in USB diagnostic marker files (when installed with `contrib/mib3-lg-toolbox
 Both `bin/mib3shim.so` and `bin/mib3clusterstream` cross-compile cleanly on macOS or Linux with LLVM `clang` + `lld` (using generated `GLIBC_2.17` link stubs when no firmware rootfs is present):
 
 ```sh
-sh src/shim/build.sh     # -> bin/mib3shim.so      (MD5 f82c5347dac14e9d6b5c02c66c3694ea)
+sh src/shim/build.sh     # -> bin/mib3shim.so      (MD5 81f69cd36c0b8d2ff99dcdbcf4df0430)
 sh tools/build.sh        # -> bin/mib3clusterstream (MD5 1afba4cec3b1d72c12bc8409ac336873)
 ```
 

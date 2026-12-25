@@ -43,7 +43,7 @@ md5of() { if command -v md5sum >/dev/null 2>&1; then md5sum "$1" | awk '{print $
 # (the two bands did not appear on guidance start; 8 records dropped, none
 # leaked, no frames lost).  The pre-gate build dc723befb0cd4c636ca2aa2a8f2c3743
 # is the fallback.
-SHIM_WANT=f82c5347dac14e9d6b5c02c66c3694ea
+SHIM_WANT=81f69cd36c0b8d2ff99dcdbcf4df0430
 SENDER_WANT=1afba4cec3b1d72c12bc8409ac336873
 WHEEL_WANT=e689515fc20a701f0e84d62d9dcd6251
 

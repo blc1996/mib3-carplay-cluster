@@ -26,7 +26,7 @@ STICK="$(cd "$(dirname "$0")" && pwd)"
 # and `bash tests/run_navtext.sh` must pass with 0 failures.
 # The fence exists because a stale shim on this unit looks healthy from every
 # counter, so an md5 mismatch aborts before anything is persisted.
-WANT_MD5=f82c5347dac14e9d6b5c02c66c3694ea
+WANT_MD5=81f69cd36c0b8d2ff99dcdbcf4df0430
 # DELIBERATE VALIDATION ESCAPE: set MIB3_SHIP_NEW_MD5=<md5> to inject a build
 # that has not run on the car yet.  It must be stated, never implied.
 if [ -n "${MIB3_SHIP_NEW_MD5:-}" ]; then

@@ -617,15 +617,16 @@ knobs_once(){   # once per carplay process, never per session (it is a ptrace)
        MIB3_SHIM_VA_NOOUTSIDE=1 \
        MIB3_SHIM_VA_INITIAL=2 \
        "MIB3_SHIM_VA0=0,0,1280,480,0,0,1280,480" \
-       "MIB3_SHIM_VA1=0,0,1280,480,0,0,1280,440" \
-       "MIB3_SHIM_VA2=0,0,1280,480,0,10,1280,400" \
-       "MIB3_SHIM_VA3=0,0,1280,480,0,0,1280,360" \
+       "MIB3_SHIM_VA1=0,0,1280,480,320,56,640,336" \
+       "MIB3_SHIM_VA2=0,0,1280,480,416,56,448,336" \
+       "MIB3_SHIM_VA3=0,0,1280,480,440,64,400,320" \
        "MIB3_SHIM_URL=maps:/car/instrumentcluster/map?showETA=no&maneuverLayout=topAligned&showSpeedLimit=no" \
+       MIB3_SHIM_NIGHT=1 \
        MIB3_SHIM_CMDACK=1 \
        MIB3_SHIM_NAVTEXT=filter >/dev/null 2>&1; then
     KNOBS_PID=$_cp
     printf '%s\n' "$_cp" > "$RAM/pathb_knobs.pid" 2>/dev/null
-    log "prepare: shim knobs set (batch) for carplay pid $_cp (sink=helper fps=30 navtext=filter safearea=v2(400@y10) VA_INITIAL=2, map-only URL)"
+    log "prepare: shim knobs set (batch) for carplay pid $_cp (sink=helper fps=30 night=1 navtext=filter safearea=v2(448x336@416,56) VA_INITIAL=2, map-only URL)"
   fi
 }
 

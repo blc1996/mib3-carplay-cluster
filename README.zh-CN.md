@@ -22,6 +22,8 @@
 - **Shim 崩溃修复与 U 盘急停开关**：修复了 `AirPlayInfoArrayAddScreenDisplay` 中 `CFMutableArrayRef *` 解引用问题和 `dictionary_read_integer` 中 `CFDictionaryGetInt64` 默认参数 bug。默认启用，插上根目录含 **`mib3shim.disable`** 的任意 FAT32 U 盘即可即时关闭。
 - **无 GEM 持久化开机启动**：新增 [`src/control/cluster_manager.py`](src/control/cluster_manager.py)（4 次启动安全模式熔断、PID 变化自动重注、U 盘急停开关）以及开源的 [`contrib/mib3-lg-toolbox/`](contrib/mib3-lg-toolbox/) 集成脚本（`prework_btapp.sh` root 开机 hook）。本仓库不分发任何原厂固件或 SWDL 载荷。
 - **可选自动启停默认关闭（`contrib/startstop-off/`）**：默认不启用（需手动 opt-in）的纯内存 Java 8 Agent，挂载到 `MIBMain` 后在每个点火周期自动关闭一次自动启停（无需 SFD2 解锁、不改磁盘 `.jar`、不抢手动开启、支持 `mib3shim.disable` 急停）。
+- **Golf Mk8 仪表安全区优化与始终夜间模式（`MIB3_SHIM_NIGHT=1`）**：`VA2 = 416,56,448,336` 在全局路线视图下完整避开左右双圆盘及上下信息栏，同时保持 `classification=2`；`MIB3_SHIM_NIGHT=1` 可让仪表地图独立保持深色模式而不影响中控屏日夜切换（并修复了上游 `command_set_night_mode()` 的崩溃 bug）。
+- **可选方向盘语音键（PTT）短按切驾驶模式（`contrib/ptt-mode/`）**：默认不启用（需手动 opt-in）的纯内存 Java 8 Agent，将短按语音键替换为循环切换驾驶模式（`Comfort → Sport → Custom → Eco → Comfort`），屏蔽原厂 VW 语音且保留长按 CarPlay Siri。
 
 完整技术差异、安装实拍图与日常使用技巧请见 **[`docs/golf-mk8-guide.zh-CN.md`](docs/golf-mk8-guide.zh-CN.md)**；关于 root 开机 hook、`ptrace` 注入与 GOT/PLT 修补的底层原理请见 **[`docs/how-it-works.zh-CN.md`](docs/how-it-works.zh-CN.md)**。
 
@@ -67,6 +69,7 @@ src/inject/            针对运行中 carplay 的 ptrace + dlopen 加载器与�
 contrib/mib3-lg-toolbox/
                        开源的 modcenter.py / bridge.py 集成脚本（MIT）
 contrib/startstop-off/ 可选（默认关闭）的纯内存自动启停默认关闭 Java agent（GPL-3.0-or-later）
+contrib/ptt-mode/      可选（默认关闭）的纯内存方向盘语音键切驾驶模式 Java agent（GPL-3.0-or-later）
 tools/                 分析工具：PES/TS 提取、SPS dump、AU 边界检查与报告
 tests/                 测试台架、单元测试及 H.264 回放样本
 bin/                   测试与 up.sh 校验 MD5 的预编译 aarch64 二进制
@@ -113,6 +116,16 @@ cp contrib/startstop-off/startstop_off.jar /path/to/usb/modcenter/
 
 工作原理、卸载方法与构建步骤请见 [`contrib/startstop-off/README.zh-CN.md`](contrib/startstop-off/README.zh-CN.md)。
 
+### 可选：方向盘语音键短按切驾驶模式
+
+此功能**默认不启用**。如需在使用 `MIB3-LG-Toolbox` 安装时启用，可在运行 SWDL 前手动将 `ptt_mode.jar` 复制到 FAT32 U 盘的 `modcenter/` 目录：
+
+```sh
+cp contrib/ptt-mode/ptt_mode.jar /path/to/usb/modcenter/
+```
+
+按键逻辑、卸载方法与构建步骤请见 [`contrib/ptt-mode/README.zh-CN.md`](contrib/ptt-mode/README.zh-CN.md)。
+
 ## 日志与诊断
 
 所有运行时日志均位于内存中（无闪存磨损）：
@@ -123,6 +136,7 @@ cp contrib/startstop-off/startstop_off.jar /path/to/usb/modcenter/
 - `/dev/shm/mib3-cluster-mgr/manager.log` — `cluster_manager.py` 生命周期事件、安全模式计数与 U 盘急停状态。
 - `/data/moi3-modcenter/modcenter.log` — Mod Center 守护进程日志（使用 `contrib/mib3-lg-toolbox/` 时）。
 - `/data/moi3-modcenter/agent/startstop.log` — 可选自动启停 Agent 日志（仅在启用 `startstop_off.jar` 时存在）。
+- `/data/moi3-modcenter/agent/ptt_mode.log` — 可选方向盘语音键切驾驶模式 Agent 日志（仅在启用 `ptt_mode.jar` 时存在）。
 
 快捷状态查看与日志打包：
 
